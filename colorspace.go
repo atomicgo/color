@@ -17,6 +17,8 @@ import "math"
 //
 // If one of the two colors is None, Mix returns the other one.
 func (c Color) Mix(other Color, t float64) Color {
+	c, other = c.normalize(), other.normalize()
+
 	switch {
 	case c&kindMask == 0:
 		return other
@@ -47,6 +49,8 @@ func (c Color) Mix(other Color, t float64) Color {
 // are dark and the rest light, because their real values are unknown. None
 // is dark, like most terminal backgrounds.
 func (c Color) IsDark() bool {
+	c = c.normalize()
+
 	switch c & kindMask {
 	case kindBasic:
 		n := c & basicMask

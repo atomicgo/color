@@ -14,6 +14,12 @@ import (
 // constants. The numeric value is an implementation detail: store a color as
 // text with [Color.String] and read it back with [Parse].
 //
+// Only the constants and functions of this package make valid colors. Any
+// other bit pattern, such as Color(5), is invalid: every method treats it as
+// None, and [Style.WithForeground], [Style.WithBackground] and
+// [NewGradient] store None in its place. So two colors that print the same
+// compare equal.
+//
 // The fmt-style methods (Print, Sprint, Fprint and their variants) use the
 // color as foreground. For a background or attributes, build a [Style].
 type Color uint64
@@ -201,6 +207,49 @@ func parseOne(s string) (Color, bool) {
 	return kindRGB | Color(v), true
 }
 
+// valid reports whether c is a bit pattern that the functions of the
+// package make.
+func (c Color) valid() bool {
+	switch c & kindMask {
+	case kindBasic:
+		return c&^(kindMask|basicMask) == 0
+	case kindIndex:
+		// Index makes entries 0 to 15 basic colors.
+		return c&0xFF >= 16 &&
+			c&^(kindMask|0xFF|fbStateMask<<fb16State|fb16Mask<<fb16Value) == 0 &&
+			validFallback(c, fb16State, fb16Value, fb16Mask)
+
+	case kindRGB:
+		return c&^(kindMask|rgbMask|fbStateMask<<fb256State|fb256Mask<<fb256Value|fbStateMask<<fb16State|fb16Mask<<fb16Value) == 0 &&
+			validFallback(c, fb256State, fb256Value, fb256Mask) && validFallback(c, fb16State, fb16Value, fb16Mask)
+
+	default:
+		return c == None
+	}
+}
+
+// validFallback reports whether the fallback at the given bit positions is
+// unset, none or set, with a value only when it is set.
+func validFallback(c Color, state, value int, mask Color) bool {
+	switch c >> state & fbStateMask {
+	case fbSet:
+		return true
+	case 0, fbNone:
+		return c>>value&mask == 0
+	default:
+		return false
+	}
+}
+
+// normalize returns c if it is valid and None otherwise.
+func (c Color) normalize() Color {
+	if c.valid() {
+		return c
+	}
+
+	return None
+}
+
 func isDigits(s string) bool {
 	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
@@ -228,6 +277,8 @@ func isHex(s string) bool {
 // [LevelNone] for None, [Level16] for a basic color, [Level256] for a
 // palette entry and [LevelTrueColor] for an RGB color.
 func (c Color) Level() Level {
+	c = c.normalize()
+
 	switch c & kindMask {
 	case kindBasic:
 		return Level16
@@ -244,6 +295,8 @@ func (c Color) Level() Level {
 // entries report the xterm default palette, because the real values depend
 // on the user's terminal theme. None reports 0, 0, 0.
 func (c Color) RGB() (r, g, b uint8) {
+	c = c.normalize()
+
 	switch c & kindMask {
 	case kindRGB:
 		return uint8(c >> 16 & 0xFF), uint8(c >> 8 & 0xFF), uint8(c & 0xFF)
@@ -259,6 +312,8 @@ func (c Color) RGB() (r, g, b uint8) {
 // String returns c in the syntax [Parse] reads: "none", a basic color name,
 // a palette index or "#rrggbb", followed by its fallbacks if it has any.
 func (c Color) String() string {
+	c = c.normalize()
+
 	var s string
 
 	switch c & kindMask {
@@ -337,6 +392,8 @@ func (c Color) fallback16() (f Color, ok bool) {
 // Only RGB colors are ever converted to 256 colors, so With256 returns
 // every other color unchanged.
 func (c Color) With256(fallback Color) Color {
+	c = c.normalize()
+
 	if c&kindMask != kindRGB {
 		return c
 	}
@@ -361,6 +418,8 @@ func (c Color) With256(fallback Color) Color {
 // Basic colors are never converted, so With16 returns them, and None,
 // unchanged.
 func (c Color) With16(fallback Color) Color {
+	c = c.normalize()
+
 	if k := c & kindMask; k != kindRGB && k != kindIndex {
 		return c
 	}
@@ -387,6 +446,8 @@ func (c Color) With16(fallback Color) Color {
 // Convert always starts from c. Converting to 256 colors first and to 16
 // afterwards can give a different color than converting to 16 directly.
 func (c Color) Convert(l Level) Color {
+	c = c.normalize()
+
 	kind := c & kindMask
 
 	switch {

@@ -153,17 +153,17 @@ func parseStyleColor(tok string) (Color, bool) {
 	return c, err == nil
 }
 
-// WithForeground returns s with c as the foreground color. None removes the
-// foreground color.
+// WithForeground returns s with c as the foreground color. None, and an
+// invalid color, remove the foreground color.
 func (s Style) WithForeground(c Color) Style {
-	s.fg = c
+	s.fg = c.normalize()
 	return s
 }
 
-// WithBackground returns s with c as the background color. None removes the
-// background color.
+// WithBackground returns s with c as the background color. None, and an
+// invalid color, remove the background color.
 func (s Style) WithBackground(c Color) Style {
-	s.bg = c
+	s.bg = c.normalize()
 	return s
 }
 

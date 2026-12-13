@@ -11,10 +11,10 @@ type Gradient struct {
 }
 
 // NewGradient returns a gradient through the given stops, in order. None
-// stops are skipped. With a single stop the gradient is that color
-// everywhere.
+// stops and invalid colors are skipped. With a single stop the gradient is
+// that color everywhere.
 func NewGradient(stops ...Color) Gradient {
-	stops = slices.DeleteFunc(slices.Clone(stops), func(c Color) bool { return c == None })
+	stops = slices.DeleteFunc(slices.Clone(stops), func(c Color) bool { return c.normalize() == None })
 
 	return Gradient{stops: stops}
 }

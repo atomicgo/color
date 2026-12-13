@@ -3,6 +3,7 @@ package color
 import (
 	"errors"
 	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -332,4 +333,101 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestInvalidColor checks that a bit pattern no function of the package
+// makes behaves as None everywhere and turns into None where it is stored.
+func TestInvalidColor(t *testing.T) {
+	invalid := []struct {
+		name string
+		c    Color
+	}{
+		{"no kind", Color(5)},
+		{"basic with high bits", kindBasic | 1<<20},
+		{"palette entry below 16", kindIndex | 5},
+		{"palette entry with a 256 fallback", kindIndex | 200 | fbSet<<fb256State},
+		{"unknown fallback state", kindRGB | 3<<fb256State},
+		{"value under a none fallback", kindRGB | fbNone<<fb256State | 7<<fb256Value},
+		{"value under an unset fallback", kindIndex | 200 | 3<<fb16Value},
+		{"bit above the layout", Hex(0x123456) | 1<<50},
+	}
+
+	for _, tt := range invalid {
+		t.Run(tt.name, func(t *testing.T) {
+			c := tt.c
+
+			if s := c.String(); s != "none" {
+				t.Errorf("String() = %q; want none", s)
+			}
+
+			if l := c.Level(); l != LevelNone {
+				t.Errorf("Level() = %v; want none", l)
+			}
+
+			if r, g, b := c.RGB(); r|g|b != 0 {
+				t.Errorf("RGB() = %d, %d, %d; want 0, 0, 0", r, g, b)
+			}
+
+			for l := LevelNone; l <= LevelTrueColor; l++ {
+				if got := c.Convert(l); got != None {
+					t.Errorf("Convert(%v) = %#x; want none", l, uint64(got))
+				}
+			}
+
+			if got := c.With256(Red).With16(Red); got != None {
+				t.Errorf("With256(red).With16(red) = %#x; want none", uint64(got))
+			}
+
+			if got := c.Mix(Blue, 0); got != Blue {
+				t.Errorf("Mix(blue, 0) = %v; want blue", got)
+			}
+
+			if got := Blue.Mix(c, 1); got != Blue {
+				t.Errorf("Blue.Mix(c, 1) = %v; want blue", got)
+			}
+
+			if !c.IsDark() {
+				t.Error("IsDark() = false; want true, as for none")
+			}
+
+			if got := NewStyle().WithForeground(c).WithBackground(c); got != NewStyle() {
+				t.Errorf("NewStyle().WithForeground(c).WithBackground(c) = %#v; want the zero Style", got)
+			}
+
+			if got := NewGradient(c, Red).Colors(3); !slices.Equal(got, []Color{Red, Red, Red}) {
+				t.Errorf("NewGradient(c, red).Colors(3) = %v; want [red red red]", got)
+			}
+		})
+	}
+}
+
+// TestColorAnyValueStored checks that what a Style stores of any bit
+// pattern is a color that String and Parse carry over unchanged, so colors
+// that print the same compare equal.
+func TestColorAnyValueStored(t *testing.T) {
+	r := newRand(7)
+
+	for i := range 50000 {
+		c := Color(r.Uint64())
+		if i%2 == 0 {
+			c &= 1<<42 - 1 // only bits the layout uses
+		}
+
+		stored := NewStyle().WithForeground(c).Foreground()
+		if stored != None && stored != c {
+			t.Fatalf("WithForeground(%#x) stores %#x; want the color itself or none", uint64(c), uint64(stored))
+		}
+
+		if back, err := Parse(stored.String()); err != nil || back != stored {
+			t.Fatalf("WithForeground(%#x) stores %v, which parses back to %#x, %v; want the same color", uint64(c), stored, uint64(back), err)
+		}
+	}
+
+	// Every color that the package makes is stored unchanged.
+	for range 50000 {
+		c := randomColor(r)
+		if stored := NewStyle().WithBackground(c).Background(); stored != c {
+			t.Fatalf("WithBackground(%v) stores %#x; want %#x", c, uint64(stored), uint64(c))
+		}
+	}
 }
