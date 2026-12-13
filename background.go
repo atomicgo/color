@@ -1,0 +1,296 @@
+package color
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// QueryBackground returns the background color of the terminal behind in
+// and out, to choose between a light and a dark palette with
+// [Color.IsDark].
+//
+// It asks the terminal (OSC 11) and waits up to timeout for the answer.
+// When it cannot ask, or gets no answer, it falls back to the COLORFGBG
+// environment variable. A timeout of zero or less skips the question and
+// only reads COLORFGBG.
+//
+// QueryBackground is safe to call from a library, because it only asks when
+// all of this holds:
+//
+//   - in and out are the same terminal, and it is not a dumb terminal, the
+//     Linux console or GNU screen
+//   - the process is in the foreground of that terminal
+//   - no input is waiting to be read, so typed-ahead text stays in place
+//
+// While it waits, the terminal is in raw mode and is always put back.
+// Keys pressed in that time are lost, except the interrupt, quit and
+// suspend keys, which QueryBackground delivers as signals after it restored
+// the terminal. It reads exactly the answer and nothing after it.
+//
+// If the answer arrives after the timeout, it stays in the terminal's input
+// and reaches whoever reads next, the program itself or the shell after it,
+// where it shows up as stray text on the prompt. Choose a timeout above the
+// round trip to the terminal, which is a few milliseconds locally and can
+// be far more over SSH. QueryBackground asks over SSH like everywhere else:
+// a caller that cannot afford a long timeout there should check SSH_TTY or
+// SSH_CONNECTION and not call it.
+//
+// QueryBackground must not run while another goroutine reads from in. The
+// result is not cached. On Windows it does not ask the terminal and only
+// reads COLORFGBG.
+//
+// The error wraps [errors.ErrUnsupported] when the terminal could not be
+// asked or does not answer this question, and [os.ErrDeadlineExceeded] when
+// it did not answer in time. In both cases COLORFGBG had nothing either.
+func QueryBackground(in io.Reader, out io.Writer, timeout time.Duration) (Color, error) {
+	return queryBackground(in, out, timeout, os.Getenv)
+}
+
+// queryBackground is QueryBackground with the environment explicit.
+func queryBackground(in io.Reader, out io.Writer, timeout time.Duration, getenv func(string) string) (Color, error) {
+	c, err := askBackground(in, out, timeout, getenv)
+	if err == nil {
+		return c, nil
+	}
+
+	if c, ok := parseColorFGBG(getenv("COLORFGBG")); ok {
+		return c, nil
+	}
+
+	return None, fmt.Errorf("color: query background: %w", err)
+}
+
+// notAsked returns the error for a terminal that was not asked or has no
+// answer to the question.
+func notAsked(reason string) error {
+	return fmt.Errorf("%s: %w", reason, errors.ErrUnsupported)
+}
+
+// askableTerm reports whether a terminal with this environment may be
+// asked. Dumb terminals and Emacs print the question, the Linux console
+// has no answer, and GNU screen answers the device attributes but drops
+// OSC 11.
+func askableTerm(getenv func(string) string) bool {
+	term := strings.ToLower(getenv("TERM"))
+
+	return term != "" && term != "dumb" && term != "linux" &&
+		!strings.HasPrefix(term, "eterm") && getenv("STY") == ""
+}
+
+// parseColorFGBG reads the background from COLORFGBG, which rxvt, Konsole
+// and iTerm2 set to "fg;bg" or "fg;default;bg" with basic color numbers.
+func parseColorFGBG(v string) (Color, bool) {
+	fields := strings.Split(v, ";")
+	if len(fields) != 2 && len(fields) != 3 {
+		return None, false
+	}
+
+	last := fields[len(fields)-1]
+	if len(last) > 2 || !isDigits(last) {
+		return None, false
+	}
+
+	n, err := strconv.ParseUint(last, 10, 4) // 4 bits: 0 to 15
+	if err != nil {
+		return None, false
+	}
+
+	return kindBasic | Color(n), true
+}
+
+// parseOSC11 reads the payload of an OSC 11 answer, the part between
+// "\x1b]11;" and the terminator: "rgb:RRRR/GGGG/BBBB" with 1 to 4 hex
+// digits per channel, the same with "rgba:" and a fourth channel, or
+// "#RRGGBB".
+func parseOSC11(payload string) (Color, bool) {
+	if h, ok := strings.CutPrefix(payload, "#"); ok {
+		if len(h) != 6 || !isHex(h) {
+			return None, false
+		}
+
+		v, err := strconv.ParseUint(h, 16, 24)
+		if err != nil {
+			return None, false
+		}
+
+		return kindRGB | Color(v), true
+	}
+
+	scheme, spec, ok := strings.Cut(payload, ":")
+	if !ok || scheme != "rgb" && scheme != "rgba" {
+		return None, false
+	}
+
+	channels := strings.Split(spec, "/")
+	if scheme == "rgb" && len(channels) != 3 || scheme == "rgba" && len(channels) != 4 {
+		return None, false
+	}
+
+	var rgb [3]uint8
+
+	for i := range rgb {
+		ch := channels[i]
+		if ch == "" || len(ch) > 4 || !isHex(ch) {
+			return None, false
+		}
+
+		v, err := strconv.ParseUint(ch, 16, 16)
+		if err != nil {
+			return None, false
+		}
+
+		// Scale the 4 to 16 bits of the channel to 8, rounding to nearest.
+		top := uint64(1)<<(4*len(ch)) - 1
+		rgb[i] = uint8(min((v*255+top/2)/top, 255))
+	}
+
+	return RGB(rgb[0], rgb[1], rgb[2]), true
+}
+
+// Limits of the reply parser. A real answer stays far below them, so
+// reaching one means that something other than the terminal is talking.
+const (
+	maxReplyBytes = 256
+	maxOSCBytes   = 64
+	maxCSIBytes   = 32
+)
+
+// replyKey is a key that the terminal driver turns into a signal while it
+// is in its normal mode.
+type replyKey uint8
+
+const (
+	keyNone replyKey = iota
+	keyInterrupt
+	keyQuit
+	keySuspend
+)
+
+type replyState uint8
+
+const (
+	replyGround replyState = iota
+	replyEsc
+	replyOSC
+	replyOSCEsc
+	replyCSI
+)
+
+// noKey is the value of a signal key that is switched off.
+const noKey = -1
+
+// replyParser reads the answer to backgroundQuery one byte at a time. Bytes
+// that are no part of an answer are keys the user pressed during the wait.
+type replyParser struct {
+	intr, quit, susp int // control characters that send a signal, or noKey
+
+	state replyState
+	buf   []byte
+	fed   int
+
+	color    Color
+	hasColor bool
+	key      replyKey // the first signal key seen
+}
+
+// newReplyParser returns a parser that watches for the given control
+// characters. Pass noKey for a key that sends no signal.
+func newReplyParser(intr, quit, susp int) *replyParser {
+	return &replyParser{intr: intr, quit: quit, susp: susp}
+}
+
+// feed takes the next byte of input. It reports done after the last byte of
+// the device attributes answer, and overflow when the input is too long to
+// be an answer.
+func (p *replyParser) feed(c byte) (done, overflow bool) {
+	p.fed++
+
+	switch p.state {
+	case replyGround:
+		p.ground(c)
+	case replyEsc:
+		switch c {
+		case ']':
+			p.state, p.buf = replyOSC, p.buf[:0]
+		case '[':
+			p.state, p.buf = replyCSI, p.buf[:0]
+		case esc:
+		default:
+			p.state = replyGround
+		}
+
+	case replyOSC:
+		switch {
+		case c == 0x07:
+			p.finishOSC()
+			p.state = replyGround
+		case c == esc:
+			p.state = replyOSCEsc
+		case len(p.buf) == maxOSCBytes:
+			p.state = replyGround
+		default:
+			p.buf = append(p.buf, c)
+		}
+
+	case replyOSCEsc:
+		p.finishOSC()
+
+		// "ESC \" ends the string. urxvt ends its answer with a bare ESC,
+		// which then belongs to the sequence that follows.
+		switch c {
+		case '[':
+			p.state, p.buf = replyCSI, p.buf[:0]
+		case ']':
+			p.state, p.buf = replyOSC, p.buf[:0]
+		case esc:
+			p.state = replyEsc
+		default:
+			p.state = replyGround
+		}
+
+	case replyCSI:
+		switch {
+		case c >= 0x20 && c <= 0x3f && len(p.buf) < maxCSIBytes:
+			p.buf = append(p.buf, c)
+		case c == 'c' && len(p.buf) > 0 && p.buf[0] == '?':
+			return true, false
+		case c == esc:
+			p.state = replyEsc
+		default:
+			p.state = replyGround
+		}
+	}
+
+	return false, p.fed >= maxReplyBytes
+}
+
+func (p *replyParser) ground(c byte) {
+	switch {
+	case c == esc:
+		p.state = replyEsc
+	case p.key != keyNone:
+	case int(c) == p.intr:
+		p.key = keyInterrupt
+	case int(c) == p.quit:
+		p.key = keyQuit
+	case int(c) == p.susp:
+		p.key = keySuspend
+	}
+}
+
+// finishOSC reads the color from a complete OSC string in p.buf.
+func (p *replyParser) finishOSC() {
+	payload, ok := strings.CutPrefix(string(p.buf), "11;")
+	if !ok {
+		return
+	}
+
+	if c, ok := parseOSC11(payload); ok {
+		p.color, p.hasColor = c, true
+	}
+}
