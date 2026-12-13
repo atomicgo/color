@@ -35,6 +35,8 @@ const allAttrs = Attr(1)<<len(attrNames) - 1
 
 // String returns the names of the attributes in a, separated by spaces, in
 // the syntax [ParseStyle] reads. Without any attribute it returns "none".
+// Bits that are no attribute follow as "Attr(0x...)", which ParseStyle does
+// not read.
 func (a Attr) String() string {
 	var names []string
 
@@ -42,6 +44,10 @@ func (a Attr) String() string {
 		if a&(1<<i) != 0 {
 			names = append(names, name)
 		}
+	}
+
+	if unknown := a &^ allAttrs; unknown != 0 {
+		names = append(names, "Attr(0x"+strconv.FormatUint(uint64(unknown), 16)+")")
 	}
 
 	if names == nil {

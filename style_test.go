@@ -162,7 +162,8 @@ func TestAttrString(t *testing.T) {
 		{Hidden, "hidden"},
 		{Strikethrough, "strikethrough"},
 		{Strikethrough | Bold, "bold strikethrough"},
-		{1 << 12, "none"},
+		{1 << 12, "Attr(0x1000)"},
+		{Bold | 1<<8 | 1<<15, "bold Attr(0x8100)"},
 	}
 
 	for _, tt := range tests {
