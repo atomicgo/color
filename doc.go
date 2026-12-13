@@ -58,6 +58,9 @@
 // A variable that is set to the empty string counts as not set. The
 // documentation of [Detect] has the exact rules.
 //
+// A program with a flag such as --color=never overrides Detect with
+// [SetLevel]. [ParseLevel] reads a level from text such as "256".
+//
 // # Explicit rendering
 //
 // Libraries and programs that manage their own output call [Detect] once

@@ -40,7 +40,7 @@
 </a>
 
 <a href="https://codecov.io/gh/atomicgo/color">
-<!-- unittestcount:start --><img src="https://img.shields.io/badge/Unit_Tests-618-magenta?style=flat-square" alt="Unit test count"><!-- unittestcount:end -->
+<!-- unittestcount:start --><img src="https://img.shields.io/badge/Unit_Tests-682-magenta?style=flat-square" alt="Unit test count"><!-- unittestcount:end -->
 </a>
 
 <a href="https://opensource.org/licenses/MIT" target="_blank">
@@ -131,7 +131,7 @@ The environment variables, in the order Detect reads them:
 NO_COLOR        any value: no colors, attributes stay on a terminal
 FORCE_COLOR     "0" or "false": no colors, as with NO_COLOR
                 "2": at least 256 colors
-                "3": true color
+                "3" and higher: true color
                 any other value: at least 16 colors
 CLICOLOR_FORCE  any value but "0": at least 16 colors
 CLICOLOR        "0": no colors, as with NO_COLOR
@@ -142,6 +142,8 @@ TERM_PROGRAM    a known terminal: how many colors it shows
 ```
 
 A variable that is set to the empty string counts as not set. The documentation of [Detect](<#Detect>) has the exact rules.
+
+A program with a flag such as \-\-color=never overrides Detect with [SetLevel](<#SetLevel>). [ParseLevel](<#ParseLevel>) reads a level from text such as "256".
 
 ### Explicit rendering
 
@@ -401,6 +403,7 @@ color: parse color "purple": invalid syntax
   - [func \(g Gradient\) Colors\(n int\) \[\]Color](<#Gradient.Colors>)
 - [type Level](<#Level>)
   - [func Detect\(w io.Writer\) Level](<#Detect>)
+  - [func ParseLevel\(s string\) \(Level, error\)](<#ParseLevel>)
   - [func \(l Level\) String\(\) string](<#Level.String>)
 - [type Style](<#Style>)
   - [func NewStyle\(\) Style](<#NewStyle>)
@@ -426,14 +429,14 @@ color: parse color "purple": invalid syntax
 
 ## Variables
 
-<a name="ErrSyntax"></a>ErrSyntax is the error [Parse](<#Parse>) and [ParseStyle](<#ParseStyle>) wrap when they cannot read their input.
+<a name="ErrSyntax"></a>ErrSyntax is the error [Parse](<#Parse>), [ParseStyle](<#ParseStyle>) and [ParseLevel](<#ParseLevel>) wrap when they cannot read their input.
 
 ```go
 var ErrSyntax = errors.New("invalid syntax")
 ```
 
 <a name="Hyperlink"></a>
-## func [Hyperlink](<https://github.com/atomicgo/color/blob/main/text.go#L105>)
+## func [Hyperlink](<https://github.com/atomicgo/color/blob/main/text.go#L114>)
 
 ```go
 func Hyperlink(l Level, text, url string) string
@@ -442,6 +445,8 @@ func Hyperlink(l Level, text, url string) string
 Hyperlink returns text as a link to url \(OSC 8\) for a terminal at level l. Terminals without link support show the text alone. At [LevelNone](<#LevelNone>), and for an empty url, Hyperlink returns text unchanged, so print the URL yourself where it matters.
 
 Bytes of url that a terminal could read as the end of the sequence \(spaces, control characters and everything outside ASCII\) are percent\-encoded. Like [Style.Apply](<#Style.Apply>), Hyperlink wraps each line on its own.
+
+Links nest: where a link inside text ends, the link to url starts again, so the rest of text keeps linking to url.
 
 
 
@@ -520,13 +525,15 @@ func main() {
 
 
 <a name="Strip"></a>
-## func [Strip](<https://github.com/atomicgo/color/blob/main/text.go#L14>)
+## func [Strip](<https://github.com/atomicgo/color/blob/main/text.go#L20>)
 
 ```go
 func Strip(s string) string
 ```
 
-Strip returns s without escape sequences: colors and attributes, cursor movement, hyperlinks, window titles and every other CSI, OSC, DCS and two\-byte escape sequence. The text between them stays, including the text of a hyperlink. A sequence that is cut off at the end of s is removed up to the end.
+Strip returns s without escape sequences: colors and attributes, cursor movement, hyperlinks, window titles and every other CSI, OSC, DCS and two\-byte escape sequence. The text between them stays, including the text of a hyperlink. A sequence that is cut off at the end of s is removed up to the end. That includes an OSC or DCS string without its terminator: it removes everything after it, line breaks too, so "\\x1b\]0;t\\nline2" gives "".
+
+Strip knows the 7\-bit forms only, which start with ESC. The 8\-bit C1 forms, such as the single byte 0x9B for "ESC \[", stay as they are: in UTF\-8 text such a byte is part of a character.
 
 Use it to measure, compare or log text that may be styled.
 
@@ -641,20 +648,22 @@ const (
 ```
 
 <a name="Attr.String"></a>
-### func \(Attr\) [String](<https://github.com/atomicgo/color/blob/main/style.go#L38>)
+### func \(Attr\) [String](<https://github.com/atomicgo/color/blob/main/style.go#L40>)
 
 ```go
 func (a Attr) String() string
 ```
 
-String returns the names of the attributes in a, separated by spaces, in the syntax [ParseStyle](<#ParseStyle>) reads. Without any attribute it returns "none".
+String returns the names of the attributes in a, separated by spaces, in the syntax [ParseStyle](<#ParseStyle>) reads. Without any attribute it returns "none". Bits that are no attribute follow as "Attr\(0x...\)", which ParseStyle does not read.
 
 <a name="Color"></a>
-## type [Color](<https://github.com/atomicgo/color/blob/main/color.go#L19>)
+## type [Color](<https://github.com/atomicgo/color/blob/main/color.go#L25>)
 
 Color is a terminal color: none, one of the 16 basic colors, an entry of the 256\-color palette, or a 24\-bit RGB value.
 
 The zero value is [None](<#None>). Colors are comparable and can be map keys and constants. The numeric value is an implementation detail: store a color as text with [Color.String](<#Color.String>) and read it back with [Parse](<#Parse>).
+
+Only the constants and functions of this package make valid colors. Any other bit pattern, such as Color\(5\), is invalid: every method treats it as None, and [Style.WithForeground](<#Style.WithForeground>), [Style.WithBackground](<#Style.WithBackground>) and [NewGradient](<#NewGradient>) store None in its place. So two colors that print the same compare equal.
 
 The fmt\-style methods \(Print, Sprint, Fprint and their variants\) use the color as foreground. For a background or attributes, build a [Style](<#Style>).
 
@@ -692,7 +701,7 @@ const None Color = 0
 ```
 
 <a name="Hex"></a>
-### func [Hex](<https://github.com/atomicgo/color/blob/main/color.go#L93>)
+### func [Hex](<https://github.com/atomicgo/color/blob/main/color.go#L99>)
 
 ```go
 func Hex(rgb uint32) Color
@@ -701,7 +710,7 @@ func Hex(rgb uint32) Color
 Hex returns the 24\-bit color 0xRRGGBB, so Hex\(0x8B8CF9\) is RGB\(0x8B, 0x8C, 0xF9\). Bits above the low 24 are ignored. To read a color from a string such as "\#8b8cf9", use [Parse](<#Parse>).
 
 <a name="Index"></a>
-### func [Index](<https://github.com/atomicgo/color/blob/main/color.go#L99>)
+### func [Index](<https://github.com/atomicgo/color/blob/main/color.go#L105>)
 
 ```go
 func Index(n uint8) Color
@@ -740,20 +749,21 @@ red true
 
 
 <a name="Parse"></a>
-### func [Parse](<https://github.com/atomicgo/color/blob/main/color.go#L125>)
+### func [Parse](<https://github.com/atomicgo/color/blob/main/color.go#L134>)
 
 ```go
 func Parse(s string) (Color, error)
 ```
 
-Parse reads a color as a person writes it in a flag, a config file or an environment variable. Case and surrounding spaces are ignored. It accepts:
+Parse reads a color as a person writes it in a flag, a config file or an environment variable. The case of ASCII letters and surrounding spaces are ignored. It accepts:
 
-- a hex value with 6 or 3 digits: "\#8b8cf9", "8b8cf9", "\#fff"
+- a hex value with 6 digits, with or without "\#": "\#8b8cf9", "8b8cf9"
+- a hex value with 3 digits after "\#": "\#fff"
 - the name of a basic color: "red", "brightblue", "bright\-blue", "bright\_blue", and "gray" or "grey" for BrightBlack
 - a palette index: "0" to "255"
 - "none" or "default" for [None](<#None>)
 
-One to three decimal digits are always a palette index, so write "\#111" for the hex color.
+Names come first, and three hex digits need the "\#", so a mistyped name such as "bad" is an error and not a color. One to three decimal digits are always a palette index, so write "\#111" for the hex color.
 
 Fallbacks for terminals with fewer colors follow after slashes, first the one for 256 colors, then the one for 16: "\#8b8cf9/105/blue" is Hex\(0x8B8CF9\).With256\(Index\(105\)\).With16\(Blue\). A fallback can be left empty: "\#8b8cf9//blue".
 
@@ -794,7 +804,7 @@ none color: parse color "purple": invalid syntax
 
 
 <a name="QueryBackground"></a>
-### func [QueryBackground](<https://github.com/atomicgo/color/blob/main/background.go#L50>)
+### func [QueryBackground](<https://github.com/atomicgo/color/blob/main/background.go#L73>)
 
 ```go
 func QueryBackground(in io.Reader, out io.Writer, timeout time.Duration) (Color, error)
@@ -806,13 +816,23 @@ It asks the terminal \(OSC 11\) and waits up to timeout for the answer. When it 
 
 QueryBackground is safe to call from a library, because it only asks when all of this holds:
 
-- in and out are the same terminal, and it is not a dumb terminal, the Linux console or GNU screen
+- in and out give access to a file descriptor, as [Detect](<#Detect>) requires: through a SyscallConn or an Fd method, as \*os.File has
+- in and out are the same terminal: the same device, or the controlling terminal of the process and /dev/tty
+- it is not a dumb terminal, the Linux console or GNU screen
 - the process is in the foreground of that terminal
-- no input is waiting to be read, so typed\-ahead text stays in place
+- no input is waiting to be read
 
-While it waits, the terminal is in raw mode and is always put back. Keys pressed in that time are lost, except the interrupt, quit and suspend keys, which QueryBackground delivers as signals after it restored the terminal. It reads exactly the answer and nothing after it.
+So it does not ask through a wrapper such as a bufio.Reader around os.Stdin, through two terminals, or on a terminal that is not the controlling terminal of the process. The question goes to the file descriptor of out directly, past any buffering of out.
 
-If the answer arrives after the timeout, it stays in the terminal's input and reaches whoever reads next, the program itself or the shell after it, where it shows up as stray text on the prompt. Choose a timeout above the round trip to the terminal, which is a few milliseconds locally and can be far more over SSH. QueryBackground asks over SSH like everywhere else: a caller that cannot afford a long timeout there should check SSH\_TTY or SSH\_CONNECTION and not call it.
+While it waits, the terminal is in raw mode. Keys pressed in that time are lost, except the interrupt, quit and suspend keys, which QueryBackground delivers as signals after it restored the terminal. It reads up to the end of the answer and nothing after it.
+
+Three cases remain that QueryBackground cannot handle:
+
+- If the process is killed during the wait, by SIGTERM, SIGHUP or a SIGINT from kill, the terminal stays in raw mode, without echo and line editing. A program that catches these signals and then exits should restore the terminal first, for example with the state it saved with golang.org/x/term.GetState before the call. Otherwise the user runs "stty sane" or "reset".
+- On Linux, a line that the user has started to type but not ended is committed as it stands: the program still reads it, but the user can no longer erase it.
+- An answer that arrives in part before the timeout and in part after it is cut: the rest stays in the terminal's input and reaches whoever reads next.
+
+An answer that arrives entirely after the timeout stays in the terminal's input too, and reaches the program itself or the shell after it, where it shows up as stray text on the prompt. Choose a timeout above the round trip to the terminal, which is a few milliseconds locally and can be far more over SSH. QueryBackground asks over SSH like everywhere else: a caller that cannot afford a long timeout there should check SSH\_TTY or SSH\_CONNECTION and not call it.
 
 QueryBackground must not run while another goroutine reads from in. The result is not cached. On Windows it does not ask the terminal and only reads COLORFGBG.
 
@@ -857,7 +877,7 @@ unknown background, assuming dark
 
 
 <a name="RGB"></a>
-### func [RGB](<https://github.com/atomicgo/color/blob/main/color.go#L86>)
+### func [RGB](<https://github.com/atomicgo/color/blob/main/color.go#L92>)
 
 ```go
 func RGB(r, g, b uint8) Color
@@ -896,7 +916,7 @@ true
 
 
 <a name="Color.Convert"></a>
-### func \(Color\) [Convert](<https://github.com/atomicgo/color/blob/main/color.go#L389>)
+### func \(Color\) [Convert](<https://github.com/atomicgo/color/blob/main/color.go#L466>)
 
 ```go
 func (c Color) Convert(l Level) Color
@@ -997,7 +1017,7 @@ error: disk full
 
 
 <a name="Color.IsDark"></a>
-### func \(Color\) [IsDark](<https://github.com/atomicgo/color/blob/main/colorspace.go#L49>)
+### func \(Color\) [IsDark](<https://github.com/atomicgo/color/blob/main/colorspace.go#L51>)
 
 ```go
 func (c Color) IsDark() bool
@@ -1036,7 +1056,7 @@ false
 
 
 <a name="Color.Level"></a>
-### func \(Color\) [Level](<https://github.com/atomicgo/color/blob/main/color.go#L230>)
+### func \(Color\) [Level](<https://github.com/atomicgo/color/blob/main/color.go#L297>)
 
 ```go
 func (c Color) Level() Level
@@ -1141,7 +1161,7 @@ func (c Color) Println(a ...any)
 Println formats like [fmt.Println](<https://pkg.go.dev/fmt/#Println>) and writes the result to standard output, with c as foreground. It discards the write error.
 
 <a name="Color.RGB"></a>
-### func \(Color\) [RGB](<https://github.com/atomicgo/color/blob/main/color.go#L246>)
+### func \(Color\) [RGB](<https://github.com/atomicgo/color/blob/main/color.go#L315>)
 
 ```go
 func (c Color) RGB() (r, g, b uint8)
@@ -1208,7 +1228,7 @@ func (c Color) Sprintln(a ...any) string
 Sprintln formats like [fmt.Sprintln](<https://pkg.go.dev/fmt/#Sprintln>) and colors the result with c as foreground, for standard output.
 
 <a name="Color.String"></a>
-### func \(Color\) [String](<https://github.com/atomicgo/color/blob/main/color.go#L261>)
+### func \(Color\) [String](<https://github.com/atomicgo/color/blob/main/color.go#L332>)
 
 ```go
 func (c Color) String() string
@@ -1217,7 +1237,7 @@ func (c Color) String() string
 String returns c in the syntax [Parse](<#Parse>) reads: "none", a basic color name, a palette index or "\#rrggbb", followed by its fallbacks if it has any.
 
 <a name="Color.With16"></a>
-### func \(Color\) [With16](<https://github.com/atomicgo/color/blob/main/color.go#L363>)
+### func \(Color\) [With16](<https://github.com/atomicgo/color/blob/main/color.go#L438>)
 
 ```go
 func (c Color) With16(fallback Color) Color
@@ -1261,7 +1281,7 @@ none
 
 
 <a name="Color.With256"></a>
-### func \(Color\) [With256](<https://github.com/atomicgo/color/blob/main/color.go#L339>)
+### func \(Color\) [With256](<https://github.com/atomicgo/color/blob/main/color.go#L412>)
 
 ```go
 func (c Color) With256(fallback Color) Color
@@ -1291,7 +1311,7 @@ type Gradient struct {
 func NewGradient(stops ...Color) Gradient
 ```
 
-NewGradient returns a gradient through the given stops, in order. None stops are skipped. With a single stop the gradient is that color everywhere.
+NewGradient returns a gradient through the given stops, in order. None stops and invalid colors are skipped. With a single stop the gradient is that color everywhere.
 
 
 
@@ -1342,7 +1362,7 @@ func (g Gradient) Colors(n int) []Color
 Colors returns n colors spread evenly over the gradient, from the first stop to the last: one per cell of a bar that is n cells wide. For n == 1 it returns the first stop, for n \<= 0 nil.
 
 <a name="Level"></a>
-## type [Level](<https://github.com/atomicgo/color/blob/main/level.go#L7>)
+## type [Level](<https://github.com/atomicgo/color/blob/main/level.go#L11>)
 
 Level says which escape sequences a writer gets. Levels are ordered: a higher level shows everything a lower one does.
 
@@ -1375,19 +1395,19 @@ const (
 ```
 
 <a name="Detect"></a>
-### func [Detect](<https://github.com/atomicgo/color/blob/main/detect.go#L65>)
+### func [Detect](<https://github.com/atomicgo/color/blob/main/detect.go#L72>)
 
 ```go
 func Detect(w io.Writer) Level
 ```
 
-Detect returns the level to use for output written to w. Pass the writer itself: standard output can be a terminal while standard error goes to a file.
+Detect returns the level to use for output written to w. Pass the writer itself: standard output can be a terminal while standard error goes to a file. Detect is for writers only. Its answer for an input such as os.Stdin means nothing; on Windows a console input never counts as a terminal.
 
 The first rule that applies decides. "Terminal" means that w is a terminal and TERM is not "dumb".
 
 1. A level set with [SetLevel](<#SetLevel>).
 2. NO\_COLOR is set and not empty: [LevelMono](<#LevelNone>) on a terminal, [LevelNone](<#LevelNone>) elsewhere. Attributes stay, colors go, and no later rule turns colors back on.
-3. FORCE\_COLOR is set and not empty: colors are on, also for pipes, files and dumb terminals. "2" means at least 256 colors, "3" true color, and every other value at least 16. The values "0" and "false", in any case, do the opposite: they turn colors off as in rule 2.
+3. FORCE\_COLOR is set and not empty: colors are on, also for pipes, files and dumb terminals. "2" means at least 256 colors, "3" and every higher number true color, and every other value at least 16. The values "0" and "false", in any case, do the opposite: they turn colors off as in rule 2.
 4. CLICOLOR\_FORCE is set to anything but "0" or empty: at least 16 colors, also for pipes, files and dumb terminals.
 5. CLICOLOR is "0": colors off, as in rule 2.
 6. w is not a terminal: [LevelNone](<#LevelNone>).
@@ -1395,7 +1415,7 @@ The first rule that applies decides. "Terminal" means that w is a terminal and T
 
 A writer is a terminal if it gives access to a file descriptor, as \*os.File does with its SyscallConn and Fd methods, and that descriptor is a terminal. Every other writer, such as a bytes.Buffer or a bufio.Writer around os.Stdout, is not. Outside Windows, a terminal without TERM counts as dumb unless CLICOLOR is set to something other than "0".
 
-On Windows, Detect turns on virtual terminal processing for the console that w writes to and leaves it on. A console that cannot do that gets [LevelNone](<#LevelNone>), even when colors are forced. Turning it on again is harmless, so other code may do the same for the same console.
+On Windows, Detect turns on virtual terminal processing for the console that w writes to and leaves it on. A console that cannot do that gets [LevelNone](<#LevelNone>), even when colors are forced. Turning it on again is harmless, so other code may do the same for the same console. For a pipe, Detect reads the name of the pipe, which tells the terminal of mintty and Git Bash apart. Windows makes that call wait while another goroutine is blocked in a read or a write on the same pipe handle, until that is done.
 
 Detect reads the environment on every call and keeps no state.
 
@@ -1433,8 +1453,70 @@ warning: disk almost full
 
 
 
+<a name="ParseLevel"></a>
+### func [ParseLevel](<https://github.com/atomicgo/color/blob/main/level.go#L68>)
+
+```go
+func ParseLevel(s string) (Level, error)
+```
+
+ParseLevel reads a level as [Level.String](<#Level.String>) writes it: "none", "mono", "16", "256" or "truecolor". It also accepts "24bit" for true color, as COLORTERM spells it. The case of ASCII letters and surrounding spaces are ignored. Errors wrap [ErrSyntax](<#ErrSyntax>).
+
+ParseLevel is for a flag that sets the color depth, such as \-\-color\-level=256. A flag that only turns colors on or off, such as \-\-color=never|always|auto, maps onto the package without ParseLevel:
+
+```
+switch flagValue {
+case "never":
+	color.SetLevel(color.LevelNone)
+case "always":
+	color.SetLevel(max(color.Detect(os.Stdout), color.Level16))
+case "auto":
+	color.ResetLevel()
+}
+```
+
+
+
+
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"atomicgo.dev/color"
+)
+
+func main() {
+	// A --color-level flag: the value overrides Detect for the process.
+	level, err := color.ParseLevel("256")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	color.SetLevel(level)
+	defer color.ResetLevel()
+
+	fmt.Printf("%q\n", color.Hex(0xFF8800).Sprint("orange"))
+
+	_, err = color.ParseLevel("always")
+	fmt.Println(err)
+}
+```
+
+#### Output
+
+```
+"\x1b[38;5;208morange\x1b[39m"
+color: parse level "always": invalid syntax
+```
+
+
+
 <a name="Level.String"></a>
-### func \(Level\) [String](<https://github.com/atomicgo/color/blob/main/level.go#L30>)
+### func \(Level\) [String](<https://github.com/atomicgo/color/blob/main/level.go#L34>)
 
 ```go
 func (l Level) String() string
@@ -1443,7 +1525,7 @@ func (l Level) String() string
 String returns "none", "mono", "16", "256" or "truecolor".
 
 <a name="Style"></a>
-## type [Style](<https://github.com/atomicgo/color/blob/main/style.go#L63-L66>)
+## type [Style](<https://github.com/atomicgo/color/blob/main/style.go#L69-L72>)
 
 Style is a foreground color, a background color and a set of attributes. The zero value has none of them and leaves text unchanged.
 
@@ -1458,7 +1540,7 @@ type Style struct {
 ```
 
 <a name="NewStyle"></a>
-### func [NewStyle](<https://github.com/atomicgo/color/blob/main/style.go#L70>)
+### func [NewStyle](<https://github.com/atomicgo/color/blob/main/style.go#L76>)
 
 ```go
 func NewStyle() Style
@@ -1500,13 +1582,13 @@ bold underline black on yellow
 
 
 <a name="ParseStyle"></a>
-### func [ParseStyle](<https://github.com/atomicgo/color/blob/main/style.go#L90>)
+### func [ParseStyle](<https://github.com/atomicgo/color/blob/main/style.go#L96>)
 
 ```go
 func ParseStyle(s string) (Style, error)
 ```
 
-ParseStyle reads a style as a person writes it in a config file or an environment variable: attribute names, a foreground color, and a background color after the word "on", separated by spaces and in any order. Case is ignored.
+ParseStyle reads a style as a person writes it in a config file or an environment variable: attribute names, a foreground color, and a background color after the word "on", separated by spaces and in any order. The case of ASCII letters is ignored.
 
 ```
 bold
@@ -1550,7 +1632,7 @@ bold underline red on 236 <nil>
 
 
 <a name="Style.Apply"></a>
-### func \(Style\) [Apply](<https://github.com/atomicgo/color/blob/main/style.go#L226>)
+### func \(Style\) [Apply](<https://github.com/atomicgo/color/blob/main/style.go#L232>)
 
 ```go
 func (s Style) Apply(l Level, text string) string
@@ -1627,7 +1709,7 @@ func main() {
 
 
 <a name="Style.Attrs"></a>
-### func \(Style\) [Attrs](<https://github.com/atomicgo/color/blob/main/style.go#L184>)
+### func \(Style\) [Attrs](<https://github.com/atomicgo/color/blob/main/style.go#L190>)
 
 ```go
 func (s Style) Attrs() Attr
@@ -1636,7 +1718,7 @@ func (s Style) Attrs() Attr
 Attrs returns the attributes of s.
 
 <a name="Style.Background"></a>
-### func \(Style\) [Background](<https://github.com/atomicgo/color/blob/main/style.go#L181>)
+### func \(Style\) [Background](<https://github.com/atomicgo/color/blob/main/style.go#L187>)
 
 ```go
 func (s Style) Background() Color
@@ -1645,7 +1727,7 @@ func (s Style) Background() Color
 Background returns the background color of s, or None.
 
 <a name="Style.Foreground"></a>
-### func \(Style\) [Foreground](<https://github.com/atomicgo/color/blob/main/style.go#L178>)
+### func \(Style\) [Foreground](<https://github.com/atomicgo/color/blob/main/style.go#L184>)
 
 ```go
 func (s Style) Foreground() Color
@@ -1790,7 +1872,7 @@ func (s Style) Sprintln(a ...any) string
 Sprintln formats like [fmt.Sprintln](<https://pkg.go.dev/fmt/#Sprintln>) and styles the result for standard output. The trailing newline stays outside the styling.
 
 <a name="Style.String"></a>
-### func \(Style\) [String](<https://github.com/atomicgo/color/blob/main/style.go#L189>)
+### func \(Style\) [String](<https://github.com/atomicgo/color/blob/main/style.go#L195>)
 
 ```go
 func (s Style) String() string
@@ -1799,7 +1881,7 @@ func (s Style) String() string
 String returns s in the syntax [ParseStyle](<#ParseStyle>) reads: attributes, the foreground color, then "on" and the background color. The zero Style is "none".
 
 <a name="Style.WithAttrs"></a>
-### func \(Style\) [WithAttrs](<https://github.com/atomicgo/color/blob/main/style.go#L172>)
+### func \(Style\) [WithAttrs](<https://github.com/atomicgo/color/blob/main/style.go#L178>)
 
 ```go
 func (s Style) WithAttrs(a Attr) Style
@@ -1839,22 +1921,22 @@ bold italic
 
 
 <a name="Style.WithBackground"></a>
-### func \(Style\) [WithBackground](<https://github.com/atomicgo/color/blob/main/style.go#L165>)
+### func \(Style\) [WithBackground](<https://github.com/atomicgo/color/blob/main/style.go#L171>)
 
 ```go
 func (s Style) WithBackground(c Color) Style
 ```
 
-WithBackground returns s with c as the background color. None removes the background color.
+WithBackground returns s with c as the background color. None, and an invalid color, remove the background color.
 
 <a name="Style.WithForeground"></a>
-### func \(Style\) [WithForeground](<https://github.com/atomicgo/color/blob/main/style.go#L158>)
+### func \(Style\) [WithForeground](<https://github.com/atomicgo/color/blob/main/style.go#L164>)
 
 ```go
 func (s Style) WithForeground(c Color) Style
 ```
 
-WithForeground returns s with c as the foreground color. None removes the foreground color.
+WithForeground returns s with c as the foreground color. None, and an invalid color, remove the foreground color.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)
 
