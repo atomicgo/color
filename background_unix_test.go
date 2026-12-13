@@ -22,7 +22,7 @@ import (
 
 // waitLimit bounds every wait for the other end of a pseudo terminal. It is
 // far above what a loaded machine needs and only ends a test that hangs.
-const waitLimit = time.Minute
+const waitLimit = 20 * time.Second
 
 const (
 	oscAnswer = "\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\"
@@ -98,6 +98,14 @@ func (ft *fakeTerminal) modes() *unix.Termios {
 		ft.t.Fatalf("reading the terminal modes: %v", err)
 	}
 
+	return settings(modes)
+}
+
+// settings returns modes without PENDIN. That flag is no setting: the
+// kernel raises it by itself while input waits to be read again.
+func settings(modes *unix.Termios) *unix.Termios {
+	modes.Lflag &^= unix.PENDIN
+
 	return modes
 }
 
@@ -153,12 +161,36 @@ func (ft *fakeTerminal) print(s string) {
 func (ft *fakeTerminal) readLine() string {
 	ft.t.Helper()
 
-	line, err := bufio.NewReader(ft.slave).ReadString('\n')
-	if err != nil {
-		ft.t.Fatalf("reading from the terminal: %v", err)
+	type result struct {
+		line string
+		err  error
 	}
 
-	return line
+	// The read cannot be interrupted, so it runs in a goroutine that ends
+	// with the line. If no line comes, the test sends a line break itself.
+	done := make(chan result, 1)
+
+	go func() {
+		line, err := bufio.NewReader(ft.slave).ReadString('\n')
+		done <- result{line, err}
+	}()
+
+	select {
+	case res := <-done:
+		if res.err != nil {
+			ft.t.Fatalf("reading from the terminal: %v", res.err)
+		}
+
+		return res.line
+
+	case <-time.After(waitLimit):
+		ft.send("\n")
+
+		res := <-done
+		ft.t.Fatalf("no line to read from the terminal within %v; a line break then gave %q", waitLimit, res.line)
+
+		return ""
+	}
 }
 
 // TestAsk runs the exchange with the terminal on a pseudo terminal. The
@@ -190,7 +222,9 @@ func TestAsk(t *testing.T) {
 		{name: "late answer", timeout: 20 * time.Millisecond, wantErr: os.ErrDeadlineExceeded, later: oscAnswer + daAnswer + "\n", left: oscAnswer + daAnswer + "\n"},
 		{name: "color without the end", reply: oscAnswer, timeout: 50 * time.Millisecond, want: dark},
 		{name: "keys during the wait are lost", reply: "ab" + oscAnswer + "c" + daAnswer, timeout: waitLimit, want: dark, quick: true, later: "\n", left: "\n"},
-		{name: "input after the answer stays", reply: oscAnswer + daAnswer + "next\n", timeout: waitLimit, want: dark, quick: true, left: "next\n"},
+		// macOS shows input that came in during the exchange only with
+		// the next line break, so the line ends after the call.
+		{name: "input after the answer stays", reply: oscAnswer + daAnswer + "next", timeout: waitLimit, want: dark, quick: true, later: "\n", left: "next\n"},
 		{name: "interrupt key", reply: "\x03" + oscAnswer + daAnswer, timeout: waitLimit, want: dark, key: keyInterrupt, quick: true},
 		{name: "quit key, no color", reply: "\x1c" + daAnswer, timeout: waitLimit, wantErr: errors.ErrUnsupported, key: keyQuit, quick: true},
 		{name: "suspend key, no answer", reply: "\x1a", timeout: 50 * time.Millisecond, wantErr: os.ErrDeadlineExceeded, key: keySuspend},
@@ -520,6 +554,8 @@ func TestQueryHelper(t *testing.T) {
 		fail(err)
 	}
 
+	before = settings(before)
+
 	c, err := QueryBackground(os.Stdin, os.Stdout, timeout)
 
 	after, modesErr := unix.IoctlGetTermios(0, ioctlGetTermios)
@@ -528,7 +564,7 @@ func TestQueryHelper(t *testing.T) {
 	}
 
 	fmt.Fprintf(report, "color=%v unsupported=%v deadline=%v restored=%v\n",
-		c, errors.Is(err, errors.ErrUnsupported), errors.Is(err, os.ErrDeadlineExceeded), *before == *after)
+		c, errors.Is(err, errors.ErrUnsupported), errors.Is(err, os.ErrDeadlineExceeded), *before == *settings(after))
 
 	if name == "interrupt key" {
 		<-interrupts
