@@ -166,6 +166,9 @@ func TestReplyParser(t *testing.T) {
 		{name: "too much input", in: strings.Repeat("x", maxReplyBytes), overflow: true},
 		{name: "too much input after the color", in: answer + strings.Repeat("x", maxReplyBytes), want: dark, hasColor: true, overflow: true, rest: strings.Repeat("x", len(answer))},
 		{name: "oversized OSC", in: "\x1b]11;" + strings.Repeat("f", maxOSCBytes+1) + "\a" + da, done: true},
+		// The OSC limit drops the string, and what follows is keys again.
+		{name: "OSC at the limit", in: "\x1b]" + strings.Repeat("x", maxOSCBytes) + "y\x03" + da, done: true, key: keyInterrupt},
+		{name: "OSC below the limit", in: "\x1b]" + strings.Repeat("x", maxOSCBytes-2) + "y\x03\a" + da, done: true},
 		{name: "oversized CSI", in: "\x1b[?" + strings.Repeat("1", maxCSIBytes) + "c" + answer + da, want: dark, hasColor: true, done: true},
 	}
 

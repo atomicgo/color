@@ -278,6 +278,23 @@ func TestSetLevel(t *testing.T) {
 		t.Errorf("Detect after ResetLevel = %v; want none", got)
 	}
 
+	// SetLevel wins over an environment that forces colors, also to turn
+	// them off.
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "3")
+	SetLevel(LevelNone)
+
+	if got := Detect(&buf); got != LevelNone {
+		t.Errorf("Detect after SetLevel(none) with FORCE_COLOR=3 = %v; want none", got)
+	}
+
+	ResetLevel()
+
+	if got := Detect(&buf); got != LevelTrueColor {
+		t.Errorf("Detect after ResetLevel with FORCE_COLOR=3 = %v; want truecolor", got)
+	}
+
+	t.Setenv("FORCE_COLOR", "")
 	ResetLevel() // a second reset is harmless
 
 	if got := Detect(&buf); got != LevelNone {

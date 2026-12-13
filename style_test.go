@@ -284,6 +284,8 @@ func TestApplyNesting(t *testing.T) {
 		{"lone escape", red, "a\x1bb\x1b", "\x1b[31ma\x1bb\x1b\x1b[39m"},
 		{"three deep", bold, "a" + red.Apply(l, "b"+boldGreen.Apply(l, "c")+"d") + "e", "\x1b[1ma\x1b[31mb\x1b[1;32mc\x1b[22;39m\x1b[31m\x1b[1md\x1b[39me\x1b[22m"},
 		{"inner sets what outer has not", bold, "a\x1b[31;44mb", "\x1b[1ma\x1b[31;44mb\x1b[22m"},
+		{"bright background inside", onBlue, "a\x1b[49;101mb", "\x1b[44ma\x1b[49;101mb\x1b[49m"},
+		{"bright foreground inside", red, "a\x1b[39;97mb", "\x1b[31ma\x1b[39;97mb\x1b[39m"},
 		{"bright colors inside", full, "a\x1b[91;101mb\x1b[39;49mc", "\x1b[1;4;31;44ma\x1b[91;101mb\x1b[39;49m\x1b[31;44mc\x1b[22;24;39;49m"},
 		{"rapid blink ends blink", NewStyle().WithAttrs(Blink), "a\x1b[25m\x1b[6mb", "\x1b[5ma\x1b[25m\x1b[6mb\x1b[25m"},
 		{"long number is no code", red, "a\x1b[00000000000000000000039mb", "\x1b[31ma\x1b[00000000000000000000039m\x1b[31mb\x1b[39m"},

@@ -1,6 +1,9 @@
 package color
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestConvert(t *testing.T) {
 	tests := []struct {
@@ -152,6 +155,15 @@ func TestRGBTo256(t *testing.T) {
 		{255, 0, 0, 196},
 		{47, 47, 47, 236},
 		{48, 48, 48, 236},
+
+		// The borders between the first steps of the cube, away from gray.
+		{47, 255, 0, 46},
+		{48, 255, 0, 82},
+		{114, 255, 0, 82},
+		{115, 255, 0, 118},
+
+		// Gray and cube are equally close: the cube entry wins.
+		{1, 56, 65, 23},
 	}
 
 	for _, tt := range tests {
@@ -184,4 +196,60 @@ func TestWithFallbackNoOps(t *testing.T) {
 	if r, g, b := c.RGB(); r != 0x8B || g != 0x8C || b != 0xF9 {
 		t.Errorf("%v.RGB() = %d, %d, %d; want 139, 140, 249", c, r, g, b)
 	}
+}
+
+// TestCubeIndex checks every channel value against the nearest step of the
+// color cube. Between two steps at the same distance the upper one wins, as
+// in tmux.
+func TestCubeIndex(t *testing.T) {
+	for v := range 256 {
+		var want uint8
+
+		for i, step := range cubeSteps {
+			if abs(v-int(step)) <= abs(v-int(cubeSteps[want])) {
+				want = uint8(i)
+			}
+		}
+
+		if got := cubeIndex(uint8(v)); got != want {
+			t.Errorf("cubeIndex(%d) = %d; want %d", v, got, want)
+		}
+	}
+}
+
+// TestRGBTo256Nearest checks that rgbTo256 picks an entry of the cube or the
+// gray ramp at the smallest distance, for every gray and for random colors.
+func TestRGBTo256Nearest(t *testing.T) {
+	check := func(r, g, b uint8) {
+		t.Helper()
+
+		best := math.MaxInt
+
+		for n := 16; n < 256; n++ {
+			pr, pg, pb := paletteRGB(uint8(n))
+			best = min(best, distance(pr, pg, pb, r, g, b))
+		}
+
+		got := rgbTo256(r, g, b)
+		if pr, pg, pb := paletteRGB(got); distance(pr, pg, pb, r, g, b) != best {
+			t.Errorf("rgbTo256(%d, %d, %d) = %d at distance %d; want an entry at distance %d", r, g, b, got, distance(pr, pg, pb, r, g, b), best)
+		}
+	}
+
+	for v := range 256 {
+		check(uint8(v), uint8(v), uint8(v))
+	}
+
+	r := newRand(9)
+	for range 20000 {
+		check(Hex(r.Uint32()).RGB())
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+
+	return v
 }

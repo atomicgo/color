@@ -306,8 +306,16 @@ func TestAsk(t *testing.T) {
 			ft.print("<end>")
 			ft.expect("<end>")
 
-			if asked := bytes.Contains(ft.seen, []byte(backgroundQuery)); asked != (tt.typed == "") {
-				t.Errorf("ask wrote the query: %v; want %v (terminal output %q)", asked, tt.typed == "", ft.seen)
+			// The terminal shows the echo of typed-ahead keys, or the query,
+			// and nothing else: the answer and keys during the wait are not
+			// echoed.
+			wantSeen := backgroundQuery + "<end>"
+			if tt.typed != "" {
+				wantSeen = tt.typed + "<end>"
+			}
+
+			if string(ft.seen) != wantSeen {
+				t.Errorf("terminal output = %q; want %q", ft.seen, wantSeen)
 			}
 
 			if tt.later != "" {

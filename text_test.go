@@ -33,6 +33,8 @@ func TestStrip(t *testing.T) {
 		{"control byte ends a CSI", "\x1b[31\x01m", "\x01m"},
 		{"colon parameters and UTF-8", "é\x1b[4:3mü", "éü"},
 		{"CSI with intermediate", "a\x1b[1 qb", "ab"},
+		{"CSI ending in ~", "a\x1b[200~b\x1b[201~", "ab"},
+		{"nF sequence ending in ~", "a\x1b(~b", "ab"},
 		{"private CSI", "a\x1b[>4;2mb\x1b[<u", "ab"},
 		{"two byte sequences", "\x1bMa\x1b=b\x1bcc", "abc"},
 		{"nF sequence", "a\x1b #8b", "ab"},
