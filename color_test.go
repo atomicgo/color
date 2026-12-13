@@ -1,692 +1,335 @@
 package color
 
 import (
-	"bytes"
-	"fmt"
-	"strings"
+	"errors"
+	"math/rand/v2"
 	"testing"
 )
 
-func TestANSIColor_Sequence(t *testing.T) {
-	t.Parallel()
+func TestParse(t *testing.T) {
+	iris := Hex(0x8B8CF9)
 
 	tests := []struct {
-		name       string
-		color      ANSIColor
-		background bool
-		want       string
+		in   string
+		want Color
+		text string // want.String()
 	}{
-		{"black foreground", ANSIBlack, false, "\033[38;5;0m"},
-		{"red foreground", ANSIRed, false, "\033[38;5;1m"},
-		{"white foreground", ANSIWhite, false, "\033[38;5;7m"},
-		{"bright black foreground", ANSIBrightBlack, false, "\033[38;5;8m"},
-		{"bright white foreground", ANSIBrightWhite, false, "\033[38;5;15m"},
-		{"black background", ANSIBlack, true, "\033[48;5;0m"},
-		{"red background", ANSIRed, true, "\033[48;5;1m"},
-		{"bright white background", ANSIBrightWhite, true, "\033[48;5;15m"},
+		{"#8b8cf9", iris, "#8b8cf9"},
+		{"8B8CF9", iris, "#8b8cf9"},
+		{"#8B8Cf9", iris, "#8b8cf9"},
+		{"#fff", Hex(0xFFFFFF), "#ffffff"},
+		{"fff", Hex(0xFFFFFF), "#ffffff"},
+		{"#1a2", Hex(0x11AA22), "#11aa22"},
+		{"111", Index(111), "111"},
+		{"#111", Hex(0x111111), "#111111"},
+		{"111111", Hex(0x111111), "#111111"},
+		{"0", Black, "black"},
+		{"007", White, "white"},
+		{"15", BrightWhite, "brightwhite"},
+		{"16", Index(16), "16"},
+		{"255", Index(255), "255"},
+		{"red", Red, "red"},
+		{"RED", Red, "red"},
+		{" red\t", Red, "red"},
+		{"Bright-Blue", BrightBlue, "brightblue"},
+		{"bright_white", BrightWhite, "brightwhite"},
+		{"brightBlue", BrightBlue, "brightblue"},
+		{"gray", BrightBlack, "brightblack"},
+		{"grey", BrightBlack, "brightblack"},
+		{"none", None, "none"},
+		{"default", None, "none"},
+		{"#8b8cf9/105/blue", iris.With256(Index(105)).With16(Blue), "#8b8cf9/105/blue"},
+		{"#8b8cf9//blue", iris.With16(Blue), "#8b8cf9//blue"},
+		{"#8b8cf9/105", iris.With256(Index(105)), "#8b8cf9/105"},
+		{"#8b8cf9/105/", iris.With256(Index(105)), "#8b8cf9/105"},
+		{"#8b8cf9//", iris, "#8b8cf9"},
+		{"#8b8cf9/none", iris.With256(None), "#8b8cf9/none"},
+		{"#8b8cf9/none/none", iris.With256(None).With16(None), "#8b8cf9/none/none"},
+		{"#8b8cf9/#5f5fff/#0000aa", iris.With256(Index(63)).With16(Blue), "#8b8cf9/63/blue"},
+		{"#8b8cf9/red", iris.With256(Red), "#8b8cf9/red"},
+		{"200//red", Index(200).With16(Red), "200//red"},
+		{"200/17/red", Index(200).With16(Red), "200//red"},
+		{"red/1/2", Red, "red"},
+		{"none/1/2", None, "none"},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := Parse(tt.in)
+			if err != nil {
+				t.Fatalf("Parse(%q) error = %v; want nil", tt.in, err)
+			}
 
-			if got := tc.color.Sequence(tc.background); got != tc.want {
-				t.Errorf("Sequence(%v) = %q, want %q", tc.background, got, tc.want)
+			if got != tt.want {
+				t.Errorf("Parse(%q) = %v; want %v", tt.in, got, tt.want)
+			}
+
+			if s := got.String(); s != tt.text {
+				t.Errorf("Parse(%q).String() = %q; want %q", tt.in, s, tt.text)
 			}
 		})
 	}
 }
 
-func TestANSIColor_ImplementsColor(t *testing.T) {
-	t.Parallel()
-
-	var _ Color = ANSIRed
-}
-
-func TestANSI256Color_String(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		color ANSI256Color
-		want  string
-	}{
-		{"first color", ANSI256Color(0), "#000000"},
-		{"red", ANSI256Color(9), "#ff0000"},
-		{"bright red in 256", ANSI256Color(196), "#ff0000"},
-		{"last grayscale", ANSI256Color(255), "#eeeeee"},
+func TestParseErrors(t *testing.T) {
+	tests := []string{
+		"", " ", "256", "999", "0000", "00000", "#12", "#1234", "#12345", "#1234567",
+		"#ggg", "purple", "bright blue", "bright", "-1", "+1", "0x10", "1.5",
+		"#fff/1/2/3", "#fff/x", "#fff//x", "/", "/red", "//", "#", "##fff",
+		"rgb(1,2,3)", "réd", "\x00",
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	for _, in := range tests {
+		t.Run(in, func(t *testing.T) {
+			got, err := Parse(in)
+			if !errors.Is(err, ErrSyntax) {
+				t.Errorf("Parse(%q) error = %v; want ErrSyntax", in, err)
+			}
 
-			if got := tc.color.String(); got != tc.want {
-				t.Errorf("String() = %q, want %q", got, tc.want)
+			if got != None {
+				t.Errorf("Parse(%q) = %v; want none", in, got)
 			}
 		})
 	}
 }
 
-func TestANSI256Color_Sequence(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		color      ANSI256Color
-		background bool
-		want       string
-	}{
-		{"red foreground", ANSI256Color(9), false, "\033[38;2;255;0;0m"},
-		{"red background", ANSI256Color(9), true, "\033[48;2;255;0;0m"},
-		{"black foreground", ANSI256Color(0), false, "\033[38;2;0;0;0m"},
+func TestParseErrorText(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"purple", `color: parse color "purple": invalid syntax`},
+		{"a/b/c/d", `color: parse color "a/b/c/d": too many fallbacks: invalid syntax`},
+		{"#fff/x", `color: parse color "#fff/x": invalid syntax`},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := tc.color.Sequence(tc.background); got != tc.want {
-				t.Errorf("Sequence(%v) = %q, want %q", tc.background, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestANSI256Color_ImplementsColor(t *testing.T) {
-	t.Parallel()
-
-	var _ Color = ANSI256Color(0)
-}
-
-func TestANSI256Color_TableCoverage(t *testing.T) {
-	t.Parallel()
-
-	// Every entry should be a valid 7-char hex string. This guards against
-	// accidental corruption of the lookup table.
-	for i, hex := range ansi256Table {
-		if len(hex) != 7 || hex[0] != '#' {
-			t.Errorf("ansi256Table[%d] = %q, want 7-char \"#RRGGBB\"", i, hex)
+	for _, tt := range tests {
+		_, err := Parse(tt.in)
+		if err == nil || err.Error() != tt.want {
+			t.Errorf("Parse(%q) error = %v; want %s", tt.in, err, tt.want)
 		}
 	}
 }
 
-func TestRGBColor_Hex(t *testing.T) {
-	t.Parallel()
+// randomColor returns a color as the constructors and the With methods make
+// them.
+func randomColor(r *rand.Rand) Color {
+	var c Color
 
+	switch r.IntN(8) {
+	case 0:
+		return None
+	case 1:
+		return Index(uint8(r.Uint32() & 0xF))
+	case 2:
+		c = Index(uint8(r.Uint32() & 0xFF))
+	default:
+		c = Hex(r.Uint32())
+	}
+
+	fallback := func() Color {
+		switch r.IntN(4) {
+		case 0:
+			return None
+		case 1:
+			return Hex(r.Uint32())
+		default:
+			return Index(uint8(r.Uint32() & 0xFF))
+		}
+	}
+
+	if r.IntN(2) == 0 {
+		c = c.With256(fallback())
+	}
+
+	if r.IntN(2) == 0 {
+		c = c.With16(fallback())
+	}
+
+	return c
+}
+
+func TestColorStringRoundTrip(t *testing.T) {
+	check := func(c Color) {
+		t.Helper()
+
+		got, err := Parse(c.String())
+		if err != nil || got != c {
+			t.Errorf("Parse(%q) = %v, %v; want %v, nil", c.String(), got, err, c)
+		}
+	}
+
+	check(None)
+
+	for n := range 256 {
+		check(Index(uint8(n)))
+	}
+
+	r := newRand(1)
+	for range 10000 {
+		check(randomColor(r))
+	}
+}
+
+func TestConstructors(t *testing.T) {
+	basics := [16]Color{
+		Black, Red, Green, Yellow, Blue, Magenta, Cyan, White,
+		BrightBlack, BrightRed, BrightGreen, BrightYellow,
+		BrightBlue, BrightMagenta, BrightCyan, BrightWhite,
+	}
+
+	for n, want := range basics {
+		if got := Index(uint8(n)); got != want {
+			t.Errorf("Index(%d) = %v; want %v", n, got, want)
+		}
+
+		if want.String() != basicNames[n] {
+			t.Errorf("Index(%d).String() = %q; want %q", n, want.String(), basicNames[n])
+		}
+	}
+
+	if got, want := Hex(0xFF8B8CF9), RGB(0x8B, 0x8C, 0xF9); got != want {
+		t.Errorf("Hex(0xFF8B8CF9) = %v; want %v", got, want)
+	}
+
+	if r, g, b := Hex(0x8B8CF9).RGB(); r != 0x8B || g != 0x8C || b != 0xF9 {
+		t.Errorf("Hex(0x8B8CF9).RGB() = %d, %d, %d; want 139, 140, 249", r, g, b)
+	}
+
+	var zero Color
+	if zero != None {
+		t.Errorf("zero Color = %v; want none", zero)
+	}
+}
+
+func TestColorRGB(t *testing.T) {
 	tests := []struct {
-		name  string
-		color RGBColor
-		want  string
+		c       Color
+		r, g, b uint8
 	}{
-		{"black", RGBColor{0, 0, 0}, "#000000"},
-		{"white", RGBColor{255, 255, 255}, "#FFFFFF"},
-		{"red", RGBColor{255, 0, 0}, "#FF0000"},
-		{"green", RGBColor{0, 255, 0}, "#00FF00"},
-		{"blue", RGBColor{0, 0, 255}, "#0000FF"},
-		{"mid gray", RGBColor{128, 128, 128}, "#808080"},
+		{None, 0, 0, 0},
+		{Black, 0, 0, 0},
+		{Red, 205, 0, 0},
+		{Blue, 0, 0, 238},
+		{White, 229, 229, 229},
+		{BrightBlack, 127, 127, 127},
+		{BrightBlue, 92, 92, 255},
+		{Index(16), 0, 0, 0},
+		{Index(21), 0, 0, 255},
+		{Index(105), 135, 135, 255},
+		{Index(208), 255, 135, 0},
+		{Index(231), 255, 255, 255},
+		{Index(232), 8, 8, 8},
+		{Index(255), 238, 238, 238},
+		{RGB(1, 2, 3), 1, 2, 3},
+		{Hex(0x8B8CF9).With256(Index(105)).With16(Blue), 0x8B, 0x8C, 0xF9},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := tc.color.Hex(); got != tc.want {
-				t.Errorf("Hex() = %q, want %q", got, tc.want)
-			}
-		})
+	for _, tt := range tests {
+		if r, g, b := tt.c.RGB(); r != tt.r || g != tt.g || b != tt.b {
+			t.Errorf("%v.RGB() = %d, %d, %d; want %d, %d, %d", tt.c, r, g, b, tt.r, tt.g, tt.b)
+		}
 	}
 }
 
-func TestRGBColor_Sequence(t *testing.T) {
-	t.Parallel()
-
+func TestColorLevel(t *testing.T) {
 	tests := []struct {
-		name       string
-		color      RGBColor
-		background bool
-		want       string
+		c    Color
+		want Level
 	}{
-		{"red foreground", RGBColor{255, 0, 0}, false, "\033[38;2;255;0;0m"},
-		{"red background", RGBColor{255, 0, 0}, true, "\033[48;2;255;0;0m"},
-		{"black foreground", RGBColor{0, 0, 0}, false, "\033[38;2;0;0;0m"},
-		{"white background", RGBColor{255, 255, 255}, true, "\033[48;2;255;255;255m"},
+		{None, LevelNone},
+		{Red, Level16},
+		{Index(15), Level16},
+		{Index(16), Level256},
+		{Hex(0), LevelTrueColor},
+		{Hex(0x8B8CF9).With256(None).With16(None), LevelTrueColor},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := tc.color.Sequence(tc.background); got != tc.want {
-				t.Errorf("Sequence(%v) = %q, want %q", tc.background, got, tc.want)
-			}
-		})
+	for _, tt := range tests {
+		if got := tt.c.Level(); got != tt.want {
+			t.Errorf("%v.Level() = %v; want %v", tt.c, got, tt.want)
+		}
 	}
 }
 
-func TestRGBColor_ImplementsColor(t *testing.T) {
-	t.Parallel()
-
-	var _ Color = RGBColor{}
-}
-
-func TestNewColorFromRGB(t *testing.T) {
-	t.Parallel()
-
-	c := NewColorFromRGB(10, 20, 30)
-
-	rgb, ok := c.(RGBColor)
-	if !ok {
-		t.Fatalf("NewColorFromRGB returned %T, want RGBColor", c)
-	}
-
-	if rgb.R != 10 || rgb.G != 20 || rgb.B != 30 {
-		t.Errorf("NewColorFromRGB = {%d, %d, %d}, want {10, 20, 30}", rgb.R, rgb.G, rgb.B)
-	}
-}
-
-func TestNewColorFromHex_Valid(t *testing.T) {
-	t.Parallel()
-
+func TestLevelString(t *testing.T) {
 	tests := []struct {
-		name string
-		hex  string
-		want RGBColor
-	}{
-		{"with hash", "#ff0000", RGBColor{255, 0, 0}},
-		{"without hash", "00ff00", RGBColor{0, 255, 0}},
-		{"mixed case", "#AaBbCc", RGBColor{0xAA, 0xBB, 0xCC}},
-		{"black", "#000000", RGBColor{0, 0, 0}},
-		{"white", "#ffffff", RGBColor{255, 255, 255}},
-		{"shorthand 3-digit", "#f0a", RGBColor{0xFF, 0x00, 0xAA}},
-		{"shorthand without hash", "abc", RGBColor{0xAA, 0xBB, 0xCC}},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			c := NewColorFromHex(tc.hex)
-
-			rgb, ok := c.(RGBColor)
-			if !ok {
-				t.Fatalf("NewColorFromHex(%q) returned %T, want RGBColor", tc.hex, c)
-			}
-
-			if rgb != tc.want {
-				t.Errorf("NewColorFromHex(%q) = %+v, want %+v", tc.hex, rgb, tc.want)
-			}
-		})
-	}
-}
-
-func TestNewColorFromHex_Invalid(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		hex  string
-	}{
-		{"empty string", ""},
-		{"only hash", "#"},
-		{"too short", "#12"},
-		{"4 chars", "#1234"},
-		{"5 chars", "#12345"},
-		{"too long", "#1234567"},
-		{"non-hex chars", "#gggggg"},
-		{"non-hex in green", "#00zz00"},
-		{"non-hex in blue", "#0000zz"},
-		{"non-hex 3-digit", "#xyz"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := NewColorFromHex(tc.hex); got != NoColor {
-				t.Errorf("NewColorFromHex(%q) = %v, want NoColor", tc.hex, got)
-			}
-		})
-	}
-}
-
-func TestNewColorFromHex_RoundTrip(t *testing.T) {
-	t.Parallel()
-
-	original := RGBColor{R: 0x12, G: 0x34, B: 0x56}
-
-	c := NewColorFromHex(original.Hex())
-
-	rgb, ok := c.(RGBColor)
-	if !ok {
-		t.Fatalf("round-trip returned %T, want RGBColor", c)
-	}
-
-	if rgb != original {
-		t.Errorf("round-trip = %+v, want %+v", rgb, original)
-	}
-}
-
-func TestNoColor_Sequence(t *testing.T) {
-	t.Parallel()
-
-	if got := NoColor.Sequence(false); got != "" {
-		t.Errorf("NoColor.Sequence(false) = %q, want empty", got)
-	}
-
-	if got := NoColor.Sequence(true); got != "" {
-		t.Errorf("NoColor.Sequence(true) = %q, want empty", got)
-	}
-}
-
-func TestModifier_Sequence(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		modifier Modifier
-		want     string
-	}{
-		{"reset", Reset, "\033[0m"},
-		{"bold", Bold, "\033[1m"},
-		{"faint", Faint, "\033[2m"},
-		{"italic", Italic, "\033[3m"},
-		{"underline", Underline, "\033[4m"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := tc.modifier.Sequence(); got != tc.want {
-				t.Errorf("Sequence() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestMode_String(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		mode Mode
+		l    Level
 		want string
 	}{
-		{"TrueColor", TrueColor, "TrueColor"},
-		{"ANSI256", ANSI256, "ANSI256"},
-		{"ANSI", ANSI, "ANSI"},
-		{"Disabled", Disabled, "Disabled"},
-		{"unknown", Mode(99), "Unknown"},
+		{LevelNone, "none"},
+		{LevelMono, "mono"},
+		{Level16, "16"},
+		{Level256, "256"},
+		{LevelTrueColor, "truecolor"},
+		{Level(9), "Level(9)"},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := tc.mode.String(); got != tc.want {
-				t.Errorf("String() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestNewStyle_NilColorsBecomeNoColor(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(nil, nil)
-
-	if s.Foreground != NoColor {
-		t.Errorf("Foreground = %v, want NoColor", s.Foreground)
-	}
-
-	if s.Background != NoColor {
-		t.Errorf("Background = %v, want NoColor", s.Background)
-	}
-
-	if len(s.Modifiers) != 0 {
-		t.Errorf("Modifiers = %v, want empty", s.Modifiers)
-	}
-}
-
-func TestNewStyle_WithColorsAndModifiers(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, ANSIBlue, Bold, Underline)
-
-	if s.Foreground != ANSIRed {
-		t.Errorf("Foreground = %v, want ANSIRed", s.Foreground)
-	}
-
-	if s.Background != ANSIBlue {
-		t.Errorf("Background = %v, want ANSIBlue", s.Background)
-	}
-
-	if len(s.Modifiers) != 2 || s.Modifiers[0] != Bold || s.Modifiers[1] != Underline {
-		t.Errorf("Modifiers = %v, want [Bold, Underline]", s.Modifiers)
-	}
-}
-
-func TestStyle_AddModifier_Deduplicates(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(nil, nil)
-	s.AddModifier(Bold)
-	s.AddModifier(Bold)
-	s.AddModifier(Italic)
-	s.AddModifier(Italic)
-
-	if len(s.Modifiers) != 2 {
-		t.Errorf("Modifiers = %v, want [Bold, Italic]", s.Modifiers)
-	}
-}
-
-func TestStyle_WithModifier(t *testing.T) {
-	t.Parallel()
-
-	base := NewStyle(nil, nil)
-	extended := base.WithModifier(Bold)
-
-	if len(base.Modifiers) != 0 {
-		t.Errorf("WithModifier mutated receiver: %v", base.Modifiers)
-	}
-
-	if len(extended.Modifiers) != 1 || extended.Modifiers[0] != Bold {
-		t.Errorf("extended.Modifiers = %v, want [Bold]", extended.Modifiers)
-	}
-}
-
-func TestStyle_Sequence(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, ANSIBlue, Bold)
-
-	want := ANSIRed.Sequence(false) + ANSIBlue.Sequence(true) + Bold.Sequence()
-	if got := s.Sequence(); got != want {
-		t.Errorf("Sequence() = %q, want %q", got, want)
-	}
-}
-
-func TestStyle_Sequence_NoColors(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(nil, nil, Bold)
-
-	// NoColor contributes no sequence, so only Bold is emitted.
-	if got, want := s.Sequence(), Bold.Sequence(); got != want {
-		t.Errorf("Sequence() = %q, want %q", got, want)
-	}
-}
-
-func TestStyle_Sprint(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, nil)
-
-	got := s.Sprint("hello")
-
-	if !strings.HasPrefix(got, s.Sequence()) {
-		t.Errorf("Sprint result %q missing style prefix", got)
-	}
-
-	if !strings.HasSuffix(got, Reset.Sequence()) {
-		t.Errorf("Sprint result %q missing reset suffix", got)
-	}
-
-	if !strings.Contains(got, "hello") {
-		t.Errorf("Sprint result %q missing payload", got)
-	}
-}
-
-func TestStyle_Sprintf(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, nil)
-
-	got := s.Sprintf("hello %s %d", "world", 42)
-
-	if !strings.Contains(got, "hello world 42") {
-		t.Errorf("Sprintf result %q missing formatted payload", got)
-	}
-}
-
-func TestStyle_Fprint(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, nil)
-
-	var buf bytes.Buffer
-
-	n, err := s.Fprint(&buf, "hello")
-	if err != nil {
-		t.Fatalf("Fprint returned error: %v", err)
-	}
-
-	if n != buf.Len() {
-		t.Errorf("Fprint returned n=%d, buffer has %d", n, buf.Len())
-	}
-
-	if !strings.Contains(buf.String(), "hello") {
-		t.Errorf("Fprint wrote %q, missing payload", buf.String())
-	}
-}
-
-func TestStyle_Fprintf(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, nil)
-
-	var buf bytes.Buffer
-
-	if _, err := s.Fprintf(&buf, "hello %s", "world"); err != nil {
-		t.Fatalf("Fprintf returned error: %v", err)
-	}
-
-	if !strings.Contains(buf.String(), "hello world") {
-		t.Errorf("Fprintf wrote %q, missing payload", buf.String())
-	}
-}
-
-func TestStyle_Fprintln(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, nil)
-
-	var buf bytes.Buffer
-
-	if _, err := s.Fprintln(&buf, "hello"); err != nil {
-		t.Fatalf("Fprintln returned error: %v", err)
-	}
-
-	if !strings.HasSuffix(buf.String(), "\n") {
-		t.Errorf("Fprintln result %q missing trailing newline", buf.String())
-	}
-}
-
-func TestStyle_Fprintfln(t *testing.T) {
-	t.Parallel()
-
-	s := NewStyle(ANSIRed, nil)
-
-	var buf bytes.Buffer
-
-	if _, err := s.Fprintfln(&buf, "hello %s", "world"); err != nil {
-		t.Fatalf("Fprintfln returned error: %v", err)
-	}
-
-	if !strings.Contains(buf.String(), "hello world") {
-		t.Errorf("Fprintfln wrote %q, missing payload", buf.String())
-	}
-
-	if !strings.HasSuffix(buf.String(), "\n") {
-		t.Errorf("Fprintfln result %q missing trailing newline", buf.String())
-	}
-}
-
-func TestStyle_Print_WritesToWriter(t *testing.T) {
-	// Not parallel: mutates the package-level Writer.
-	var buf bytes.Buffer
-
-	oldWriter := Writer
-	Writer = &buf
-
-	t.Cleanup(func() { Writer = oldWriter })
-
-	NewStyle(ANSIRed, nil).Print("hello")
-
-	if !strings.Contains(buf.String(), "hello") {
-		t.Errorf("Print wrote %q, missing payload", buf.String())
-	}
-}
-
-func TestStyle_Printf_WritesToWriter(t *testing.T) {
-	var buf bytes.Buffer
-
-	oldWriter := Writer
-	Writer = &buf
-
-	t.Cleanup(func() { Writer = oldWriter })
-
-	NewStyle(ANSIRed, nil).Printf("hello %s", "world")
-
-	if !strings.Contains(buf.String(), "hello world") {
-		t.Errorf("Printf wrote %q, missing payload", buf.String())
-	}
-}
-
-func TestStyle_Println_WritesToWriter(t *testing.T) {
-	var buf bytes.Buffer
-
-	oldWriter := Writer
-	Writer = &buf
-
-	t.Cleanup(func() { Writer = oldWriter })
-
-	NewStyle(ANSIRed, nil).Println("hello")
-
-	if !strings.HasSuffix(buf.String(), "\n") {
-		t.Errorf("Println output %q missing trailing newline", buf.String())
-	}
-}
-
-func TestStyle_Printfln_WritesToWriter(t *testing.T) {
-	var buf bytes.Buffer
-
-	oldWriter := Writer
-	Writer = &buf
-
-	t.Cleanup(func() { Writer = oldWriter })
-
-	NewStyle(ANSIRed, nil).Printfln("hello %s", "world")
-
-	out := buf.String()
-	if !strings.Contains(out, "hello world") || !strings.HasSuffix(out, "\n") {
-		t.Errorf("Printfln wrote %q, want payload + newline", out)
-	}
-}
-
-func TestPresetStyleFuncs(t *testing.T) {
-	t.Parallel()
-
-	// Each preset wraps the payload with its own escape sequence and a Reset.
-	tests := []struct {
-		name string
-		fn   func(a ...any) string
-	}{
-		{"Black", Black},
-		{"BrightBlack", BrightBlack},
-		{"Red", Red},
-		{"BrightRed", BrightRed},
-		{"Green", Green},
-		{"BrightGreen", BrightGreen},
-		{"Yellow", Yellow},
-		{"BrightYellow", BrightYellow},
-		{"Blue", Blue},
-		{"BrightBlue", BrightBlue},
-		{"Magenta", Magenta},
-		{"BrightMagenta", BrightMagenta},
-		{"Cyan", Cyan},
-		{"BrightCyan", BrightCyan},
-		{"White", White},
-		{"BrightWhite", BrightWhite},
-		{"Success", Success},
-		{"Info", Info},
-		{"Warning", Warning},
-		{"Error", Error},
-		{"Fatal", Fatal},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			out := tc.fn("hi")
-			if !strings.Contains(out, "hi") {
-				t.Errorf("%s(%q) = %q, missing payload", tc.name, "hi", out)
-			}
-
-			if !strings.HasSuffix(out, Reset.Sequence()) {
-				t.Errorf("%s output %q missing Reset suffix", tc.name, out)
-			}
-		})
-	}
-}
-
-func TestWriter_DefaultIsStdout(t *testing.T) {
-	t.Parallel()
-
-	// The package exposes Writer as a mutable var; it should default to a
-	// non-nil sink so zero-configuration use of Print* does not panic.
-	if Writer == nil {
-		t.Fatal("Writer is nil on package init")
-	}
-}
-
-// Sanity check that the ANSI256 -> RGB -> Sequence pipeline produces a
-// truecolor escape that matches a direct construction from the same hex.
-func TestANSI256_MatchesHex(t *testing.T) {
-	t.Parallel()
-
-	for i, hex := range ansi256Table {
-		fromTable := ANSI256Color(i).Sequence(false)
-		fromHex := NewColorFromHex(hex).Sequence(false)
-
-		if fromTable != fromHex {
-			t.Fatalf("index %d: ANSI256 sequence %q != hex sequence %q", i, fromTable, fromHex)
+	for _, tt := range tests {
+		if got := tt.l.String(); got != tt.want {
+			t.Errorf("Level(%d).String() = %q; want %q", tt.l, got, tt.want)
 		}
 	}
-}
 
-// Double-check the escape character encoding used by all color sequences.
-func TestSequencesUseEscChar(t *testing.T) {
-	t.Parallel()
-
-	seqs := []string{
-		ANSIRed.Sequence(false),
-		ANSI256Color(9).Sequence(false),
-		RGBColor{1, 2, 3}.Sequence(false),
-		Bold.Sequence(),
-	}
-
-	for _, s := range seqs {
-		if !strings.HasPrefix(s, "\x1b[") {
-			t.Errorf("%q does not start with ESC[", s)
-		}
-
-		if !strings.HasSuffix(s, "m") {
-			t.Errorf("%q does not end with 'm'", s)
-		}
+	var zero Level
+	if zero != LevelNone {
+		t.Errorf("zero Level = %v; want none", zero)
 	}
 }
 
-// Ensure RGBColor.Hex is compatible with fmt.Sprintf's %X verb format.
-func TestRGBColor_Hex_MatchesSprintf(t *testing.T) {
-	t.Parallel()
+func TestColorAnyValue(t *testing.T) {
+	r := newRand(2)
 
-	c := RGBColor{R: 1, G: 2, B: 3}
+	for i := range 20000 {
+		c := Color(r.Uint64())
+		if i%4 == 0 {
+			c &= 1<<42 - 1 // only bits the layout uses
+		}
 
-	want := fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B)
-	if got := c.Hex(); got != want {
-		t.Errorf("Hex() = %q, want %q", got, want)
+		c.RGB()
+		c.IsDark()
+		c.Mix(Red, 0.5)
+
+		_ = c.Level().String()
+		_ = c.String()
+
+		for l := LevelNone; l <= LevelTrueColor+1; l++ {
+			got := c.Convert(l)
+			if again := got.Convert(l); again != got {
+				t.Fatalf("Color(%#x).Convert(%v) = %#x, and converted again %#x; want the same", uint64(c), l, uint64(got), uint64(again))
+			}
+		}
+
+		c.With256(Color(r.Uint64())).With16(Color(r.Uint64()))
 	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, seed := range []string{
+		"", "red", "Bright-Blue", "bright_white", "gray", "none", "default",
+		"0", "007", "255", "256", "111", "#111", "111111", "#8b8cf9", "8B8CF9", "#fff",
+		"#8b8cf9/105/blue", "#8b8cf9//blue", "#8b8cf9/none", "#8b8cf9/#5f5fff/#0000aa",
+		"200//red", "red/1/2", "#fff/1/2/3", "#fff/x", " red ", "#ggg", "0x10", "-1",
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, s string) {
+		c, err := Parse(s)
+		if err != nil {
+			if !errors.Is(err, ErrSyntax) || c != None {
+				t.Fatalf("Parse(%q) = %v, %v; want none and an error that wraps ErrSyntax", s, c, err)
+			}
+
+			return
+		}
+
+		// What Parse accepts, String writes in a form Parse reads back.
+		if back, err := Parse(c.String()); err != nil || back != c {
+			t.Fatalf("Parse(%q) = %v, and Parse(%q) = %v, %v; want the same color", s, c, c.String(), back, err)
+		}
+
+		for l := LevelNone; l <= LevelTrueColor; l++ {
+			if got := c.Convert(l); got.Level() > l {
+				t.Fatalf("Parse(%q).Convert(%v) = %v, a color of level %v; want at most %v", s, l, got, got.Level(), l)
+			}
+		}
+	})
 }
