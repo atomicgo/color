@@ -1,0 +1,2 @@
+# Golden files and the fuzz corpus are compared byte for byte.
+testdata/** text eol=lf
