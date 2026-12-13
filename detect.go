@@ -39,9 +39,10 @@ func ResetLevel() {
 //     elsewhere. Attributes stay, colors go, and no later rule turns colors
 //     back on.
 //  3. FORCE_COLOR is set and not empty: colors are on, also for pipes,
-//     files and dumb terminals. "2" means at least 256 colors, "3" true
-//     color, and every other value at least 16. The values "0" and "false",
-//     in any case, do the opposite: they turn colors off as in rule 2.
+//     files and dumb terminals. "2" means at least 256 colors, "3" and
+//     every higher number true color, and every other value at least 16.
+//     The values "0" and "false", in any case, do the opposite: they turn
+//     colors off as in rule 2.
 //  4. CLICOLOR_FORCE is set to anything but "0" or empty: at least 16
 //     colors, also for pipes, files and dumb terminals.
 //  5. CLICOLOR is "0": colors off, as in rule 2.
@@ -121,15 +122,24 @@ func detect(getenv func(string) string, p probe) Level {
 	forced := LevelNone
 
 	if force := getenv("FORCE_COLOR"); force != "" {
-		switch strings.ToLower(force) {
-		case "0", "false":
-			return colorless
-		case "2":
-			forced = Level256
-		case "3":
-			forced = LevelTrueColor
-		default:
+		// A number counts by its value, as in chalk: "02" is 2, and
+		// everything from 3 up is true color.
+		switch n := strings.TrimLeft(force, "0"); {
+		case !isDigits(force):
+			if lowerASCII(force) == "false" {
+				return colorless
+			}
+
 			forced = Level16
+
+		case n == "":
+			return colorless
+		case n == "1":
+			forced = Level16
+		case n == "2":
+			forced = Level256
+		default:
+			forced = LevelTrueColor
 		}
 	} else if force := getenv("CLICOLOR_FORCE"); force != "" && force != "0" {
 		forced = Level16

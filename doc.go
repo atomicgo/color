@@ -46,7 +46,7 @@
 //	NO_COLOR        any value: no colors, attributes stay on a terminal
 //	FORCE_COLOR     "0" or "false": no colors, as with NO_COLOR
 //	                "2": at least 256 colors
-//	                "3": true color
+//	                "3" and higher: true color
 //	                any other value: at least 16 colors
 //	CLICOLOR_FORCE  any value but "0": at least 16 colors
 //	CLICOLOR        "0": no colors, as with NO_COLOR
