@@ -24,6 +24,12 @@ import (
 // far above what a loaded machine needs and only ends a test that hangs.
 const waitLimit = 20 * time.Second
 
+// replyTimeout is the timeout of a case in which the test sends a reply that
+// does not end the exchange. It must leave the test time to see the query
+// and send the reply on a loaded machine, since the call only ends with the
+// timeout.
+const replyTimeout = time.Second
+
 const (
 	oscAnswer = "\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\"
 	daAnswer  = "\x1b[?62;22c"
@@ -220,14 +226,14 @@ func TestAsk(t *testing.T) {
 		{name: "garbage", reply: strings.Repeat("x", maxReplyBytes), timeout: waitLimit, wantErr: errors.ErrUnsupported, quick: true},
 		{name: "no answer", timeout: 20 * time.Millisecond, wantErr: os.ErrDeadlineExceeded},
 		{name: "late answer", timeout: 20 * time.Millisecond, wantErr: os.ErrDeadlineExceeded, later: oscAnswer + daAnswer + "\n", left: oscAnswer + daAnswer + "\n"},
-		{name: "color without the end", reply: oscAnswer, timeout: 50 * time.Millisecond, want: dark},
+		{name: "color without the end", reply: oscAnswer, timeout: replyTimeout, want: dark},
 		{name: "keys during the wait are lost", reply: "ab" + oscAnswer + "c" + daAnswer, timeout: waitLimit, want: dark, quick: true, later: "\n", left: "\n"},
 		// macOS shows input that came in during the exchange only with
 		// the next line break, so the line ends after the call.
 		{name: "input after the answer stays", reply: oscAnswer + daAnswer + "next", timeout: waitLimit, want: dark, quick: true, later: "\n", left: "next\n"},
 		{name: "interrupt key", reply: "\x03" + oscAnswer + daAnswer, timeout: waitLimit, want: dark, key: keyInterrupt, quick: true},
 		{name: "quit key, no color", reply: "\x1c" + daAnswer, timeout: waitLimit, wantErr: errors.ErrUnsupported, key: keyQuit, quick: true},
-		{name: "suspend key, no answer", reply: "\x1a", timeout: 50 * time.Millisecond, wantErr: os.ErrDeadlineExceeded, key: keySuspend},
+		{name: "suspend key, no answer", reply: "\x1a", timeout: replyTimeout, wantErr: os.ErrDeadlineExceeded, key: keySuspend},
 		{name: "signal keys are off", raw: true, reply: "\x03" + oscAnswer + daAnswer, timeout: waitLimit, want: dark, quick: true},
 		{name: "typed ahead", typed: "ab", timeout: waitLimit, wantErr: errors.ErrUnsupported, quick: true, later: "\n", left: "ab\n"},
 	}
