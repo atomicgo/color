@@ -22,23 +22,46 @@ import (
 // QueryBackground is safe to call from a library, because it only asks when
 // all of this holds:
 //
-//   - in and out are the same terminal, and it is not a dumb terminal, the
-//     Linux console or GNU screen
+//   - in and out give access to a file descriptor, as [Detect] requires:
+//     through a SyscallConn or an Fd method, as *os.File has
+//   - in and out are the same terminal: the same device, or the
+//     controlling terminal of the process and /dev/tty
+//   - it is not a dumb terminal, the Linux console or GNU screen
 //   - the process is in the foreground of that terminal
-//   - no input is waiting to be read, so typed-ahead text stays in place
+//   - no input is waiting to be read
 //
-// While it waits, the terminal is in raw mode and is always put back.
-// Keys pressed in that time are lost, except the interrupt, quit and
-// suspend keys, which QueryBackground delivers as signals after it restored
-// the terminal. It reads exactly the answer and nothing after it.
+// So it does not ask through a wrapper such as a bufio.Reader around
+// os.Stdin, through two terminals, or on a terminal that is not the
+// controlling terminal of the process. The question goes to the file
+// descriptor of out directly, past any buffering of out.
 //
-// If the answer arrives after the timeout, it stays in the terminal's input
-// and reaches whoever reads next, the program itself or the shell after it,
-// where it shows up as stray text on the prompt. Choose a timeout above the
-// round trip to the terminal, which is a few milliseconds locally and can
-// be far more over SSH. QueryBackground asks over SSH like everywhere else:
-// a caller that cannot afford a long timeout there should check SSH_TTY or
-// SSH_CONNECTION and not call it.
+// While it waits, the terminal is in raw mode. Keys pressed in that time
+// are lost, except the interrupt, quit and suspend keys, which
+// QueryBackground delivers as signals after it restored the terminal. It
+// reads up to the end of the answer and nothing after it.
+//
+// Three cases remain that QueryBackground cannot handle:
+//
+//   - If the process is killed during the wait, by SIGTERM, SIGHUP or a
+//     SIGINT from kill, the terminal stays in raw mode, without echo and
+//     line editing. A program that catches these signals and then exits
+//     should restore the terminal first, for example with the state it
+//     saved with golang.org/x/term.GetState before the call. Otherwise
+//     the user runs "stty sane" or "reset".
+//   - On Linux, a line that the user has started to type but not ended is
+//     committed as it stands: the program still reads it, but the user can
+//     no longer erase it.
+//   - An answer that arrives in part before the timeout and in part after
+//     it is cut: the rest stays in the terminal's input and reaches
+//     whoever reads next.
+//
+// An answer that arrives entirely after the timeout stays in the
+// terminal's input too, and reaches the program itself or the shell after
+// it, where it shows up as stray text on the prompt. Choose a timeout
+// above the round trip to the terminal, which is a few milliseconds
+// locally and can be far more over SSH. QueryBackground asks over SSH like
+// everywhere else: a caller that cannot afford a long timeout there should
+// check SSH_TTY or SSH_CONNECTION and not call it.
 //
 // QueryBackground must not run while another goroutine reads from in. The
 // result is not cached. On Windows it does not ask the terminal and only

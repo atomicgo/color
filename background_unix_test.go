@@ -270,7 +270,7 @@ func TestAsk(t *testing.T) {
 			go func() {
 				start := time.Now()
 
-				c, key, err := ask(ft.fd(), ft.slave, tt.timeout)
+				c, key, err := ask(ft.fd(), ft.fd(), tt.timeout)
 				done <- result{c, key, err, time.Since(start)}
 			}()
 
@@ -389,11 +389,13 @@ func TestSameTerminal(t *testing.T) {
 
 	defer null.Close()
 
-	tests := []struct {
+	type pair struct {
 		name    string
 		in, out *os.File
 		want    bool
-	}{
+	}
+
+	tests := []pair{
 		{"same descriptor", a.slave, a.slave, true},
 		{"same terminal opened twice", a.slave, second, true},
 		{"two terminals", a.slave, b.slave, false},
@@ -401,6 +403,18 @@ func TestSameTerminal(t *testing.T) {
 		{"file and terminal", file, a.slave, false},
 		{"the null device twice", null, null, false},
 		{"terminal and its master", a.slave, a.master, false},
+	}
+
+	// /dev/tty stands for the controlling terminal of the process, which
+	// the pseudo terminals of the test are not. TestQueryBackgroundTerminal
+	// checks it together with the controlling terminal.
+	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		defer tty.Close()
+
+		tests = append(tests,
+			pair{"/dev/tty and another terminal", tty, a.slave, false},
+			pair{"another terminal and /dev/tty", a.slave, tty, false},
+		)
 	}
 
 	for _, tt := range tests {
@@ -448,6 +462,26 @@ func TestQueryBackgroundTerminal(t *testing.T) {
 		{
 			name: "interrupt key", term: "xterm-256color", timeout: waitLimit, reply: "\x03" + oscAnswer + daAnswer, asked: true,
 			want: "color=#1e1e2e unsupported=false deadline=false restored=true\nsignal=interrupt\n",
+		},
+		{
+			name: "files with Fd only", term: "xterm-256color", timeout: waitLimit, reply: oscAnswer + daAnswer, asked: true,
+			want: "color=#1e1e2e unsupported=false deadline=false restored=true\n",
+		},
+		{
+			name: "standard input and /dev/tty", term: "xterm-256color", timeout: waitLimit, reply: oscAnswer + daAnswer, asked: true,
+			want: "color=#1e1e2e unsupported=false deadline=false restored=true\n",
+		},
+		{
+			name: "/dev/tty and standard output", term: "xterm-256color", timeout: waitLimit, reply: oscAnswer + daAnswer, asked: true,
+			want: "color=#1e1e2e unsupported=false deadline=false restored=true\n",
+		},
+		{
+			name: "/dev/tty and another terminal", term: "xterm-256color", timeout: waitLimit,
+			want: "color=none unsupported=true deadline=false restored=true\n",
+		},
+		{
+			name: "buffered output", term: "xterm-256color", timeout: waitLimit, reply: oscAnswer + daAnswer, asked: true,
+			want: "color=#1e1e2e unsupported=false deadline=false restored=true\n",
 		},
 		{
 			name: "dumb terminal", term: "dumb", timeout: waitLimit,
@@ -528,6 +562,34 @@ func TestQueryBackgroundTerminal(t *testing.T) {
 	}
 }
 
+// fdReader is a reader that gives access to its file descriptor only through
+// Fd, as many wrappers around *os.File do.
+type fdReader struct{ f *os.File }
+
+func (r fdReader) Read(p []byte) (int, error) { return r.f.Read(p) }
+func (r fdReader) Fd() uintptr                { return r.f.Fd() }
+
+// bufferedFile is a file that keeps what is written to it until it is
+// flushed. Its descriptor is still reachable through SyscallConn.
+type bufferedFile struct {
+	*os.File
+
+	buf bytes.Buffer
+}
+
+func (f *bufferedFile) Write(p []byte) (int, error)       { return f.buf.Write(p) }
+func (f *bufferedFile) WriteString(s string) (int, error) { return f.buf.WriteString(s) }
+
+// openTTY opens the controlling terminal of the process.
+func openTTY(fail func(error)) *os.File {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		fail(err)
+	}
+
+	return tty
+}
+
 // TestQueryHelper is the child process of TestQueryBackgroundTerminal. Its
 // standard input and output are the pseudo terminal, and it reports through
 // the pipe on descriptor 3.
@@ -562,7 +624,30 @@ func TestQueryHelper(t *testing.T) {
 
 	before = settings(before)
 
-	c, err := QueryBackground(os.Stdin, os.Stdout, timeout)
+	var (
+		in  io.Reader = os.Stdin
+		out io.Writer = os.Stdout
+	)
+
+	switch name {
+	case "buffered output":
+		out = &bufferedFile{File: os.Stdout}
+	case "files with Fd only":
+		in, out = fdReader{os.Stdin}, fdWriter{os.Stdout}
+	case "standard input and /dev/tty":
+		out = openTTY(fail)
+	case "/dev/tty and standard output":
+		in = openTTY(fail)
+	case "/dev/tty and another terminal":
+		_, other, ptyErr := openPty()
+		if ptyErr != nil {
+			fail(ptyErr)
+		}
+
+		in, out = openTTY(fail), other
+	}
+
+	c, err := QueryBackground(in, out, timeout)
 
 	after, modesErr := unix.IoctlGetTermios(0, ioctlGetTermios)
 	if modesErr != nil {

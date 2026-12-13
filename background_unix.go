@@ -33,23 +33,18 @@ func askBackground(in io.Reader, out io.Writer, timeout time.Duration, getenv fu
 		return None, notAsked("terminal type has no answer")
 	}
 
-	inConn, outConn := rawConn(in), rawConn(out)
-	if inConn == nil || outConn == nil {
-		return None, notAsked("not a terminal")
-	}
-
 	var (
 		c   Color
 		key replyKey
 	)
 
-	// The exchange runs inside Control, which keeps both descriptors open
-	// until it is over. Control itself fails for a closed file.
+	// The exchange runs inside withFd, which keeps both descriptors open
+	// until it is over.
 	err := notAsked("not a terminal")
 
-	_ = inConn.Control(func(inFd uintptr) {
-		_ = outConn.Control(func(outFd uintptr) {
-			c, key, err = exchange(int(inFd), int(outFd), out, timeout)
+	withFd(in, func(inFd uintptr) {
+		withFd(out, func(outFd uintptr) {
+			c, key, err = exchange(int(inFd), int(outFd), timeout)
 		})
 	})
 
@@ -63,19 +58,21 @@ func askBackground(in io.Reader, out io.Writer, timeout time.Duration, getenv fu
 	return c, err
 }
 
-// rawConn returns access to the file descriptor behind v, or nil.
-func rawConn(v any) syscall.RawConn {
-	sc, ok := v.(syscall.Conn)
-	if !ok {
-		return nil
+// withFd calls fn with the file descriptor behind v, found as Detect finds
+// it: through SyscallConn, or else through Fd. It does not call fn when v
+// has no descriptor or the file is closed.
+func withFd(v any, fn func(fd uintptr)) {
+	if sc, ok := v.(syscall.Conn); ok {
+		if conn, err := sc.SyscallConn(); err == nil {
+			_ = conn.Control(fn) // Control fails only for a closed file.
+		}
+
+		return
 	}
 
-	conn, err := sc.SyscallConn()
-	if err != nil {
-		return nil
+	if f, ok := v.(interface{ Fd() uintptr }); ok {
+		fn(f.Fd())
 	}
-
-	return conn
 }
 
 func keySignal(key replyKey) syscall.Signal {
@@ -92,7 +89,7 @@ func keySignal(key replyKey) syscall.Signal {
 }
 
 // exchange checks the guards that need the descriptors and then asks.
-func exchange(inFd, outFd int, out io.Writer, timeout time.Duration) (Color, replyKey, error) {
+func exchange(inFd, outFd int, timeout time.Duration) (Color, replyKey, error) {
 	if !sameTerminal(inFd, outFd) {
 		return None, keyNone, notAsked("input and output are not the same terminal")
 	}
@@ -103,16 +100,19 @@ func exchange(inFd, outFd int, out io.Writer, timeout time.Duration) (Color, rep
 		return None, keyNone, notAsked("not in the foreground")
 	}
 
-	if inFd >= fdSetSize {
+	if max(inFd, outFd) >= fdSetSize {
 		return None, keyNone, notAsked("file descriptor too high for select")
 	}
 
-	return ask(inFd, out, timeout)
+	return ask(inFd, outFd, timeout)
 }
 
-// ask sends the query through out and reads the answer from the terminal
-// fd. It returns the signal key that was pressed during the wait, if any.
-func ask(fd int, out io.Writer, timeout time.Duration) (Color, replyKey, error) {
+// ask sends the query to outFd and reads the answer from the terminal fd.
+// It returns the signal key that was pressed during the wait, if any.
+//
+// The query goes to the descriptor and not through the writer it came
+// from: a writer that buffers would hold it back until the timeout.
+func ask(fd, outFd int, timeout time.Duration) (Color, replyKey, error) {
 	saved, err := unix.IoctlGetTermios(fd, ioctlGetTermios)
 	if err != nil {
 		return None, keyNone, notAsked("not a terminal")
@@ -135,13 +135,13 @@ func ask(fd int, out io.Writer, timeout time.Duration) (Color, replyKey, error) 
 	}()
 
 	// Typed-ahead input would be read as part of the answer and lost.
-	if ready, waitErr := waitReadable(fd, 0); waitErr != nil || ready {
+	if ready, waitErr := waitFd(fd, false, 0); waitErr != nil || ready {
 		return None, keyNone, notAsked("input is waiting")
 	}
 
 	deadline := time.Now().Add(timeout)
 
-	if _, writeErr := io.WriteString(out, backgroundQuery); writeErr != nil {
+	if writeErr := writeAll(outFd, backgroundQuery, deadline); writeErr != nil {
 		return None, keyNone, notAsked("write failed")
 	}
 
@@ -180,7 +180,33 @@ func sameTerminal(inFd, outFd int) bool {
 		return false
 	}
 
-	return in.Rdev == out.Rdev
+	if in.Rdev == out.Rdev {
+		return true
+	}
+
+	// /dev/tty is a device of its own that stands for the controlling
+	// terminal. TIOCGPGRP fails on every other terminal of the process.
+	var tty unix.Stat_t
+	if unix.Stat("/dev/tty", &tty) != nil {
+		return false
+	}
+
+	switch tty.Rdev {
+	case in.Rdev:
+		return isControllingTerminal(outFd)
+	case out.Rdev:
+		return isControllingTerminal(inFd)
+	default:
+		return false
+	}
+}
+
+// isControllingTerminal reports whether fd is the controlling terminal of
+// the process.
+func isControllingTerminal(fd int) bool {
+	_, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+
+	return err == nil
 }
 
 // readReply feeds the parser byte by byte until the answer is complete, so
@@ -189,7 +215,7 @@ func readReply(fd int, p *replyParser, deadline time.Time) (Color, error) {
 	var buf [1]byte
 
 	for {
-		ready, err := waitReadable(fd, time.Until(deadline))
+		ready, err := waitFd(fd, false, time.Until(deadline))
 		if err != nil {
 			return None, notAsked("read failed")
 		}
@@ -225,9 +251,37 @@ func readReply(fd int, p *replyParser, deadline time.Time) (Color, error) {
 	}
 }
 
-// waitReadable waits until fd has input or the time is over. It uses select
-// because poll does not work on terminals on macOS.
-func waitReadable(fd int, timeout time.Duration) (bool, error) {
+// writeAll writes s to fd. It waits until the deadline for a terminal that
+// takes no output, such as one stopped with the stop key.
+func writeAll(fd int, s string, deadline time.Time) error {
+	for s != "" {
+		n, err := unix.Write(fd, []byte(s))
+
+		switch {
+		case errors.Is(err, unix.EINTR):
+			continue
+
+		case errors.Is(err, unix.EAGAIN):
+			if ready, waitErr := waitFd(fd, true, time.Until(deadline)); waitErr != nil || !ready {
+				return fmt.Errorf("write: %w", os.ErrDeadlineExceeded)
+			}
+
+			continue
+
+		case err != nil:
+			return err
+		}
+
+		s = s[n:]
+	}
+
+	return nil
+}
+
+// waitFd waits until fd has input, or room for output if write is true, or
+// the time is over. It uses select because poll does not work on terminals
+// on macOS.
+func waitFd(fd int, write bool, timeout time.Duration) (bool, error) {
 	deadline := time.Now().Add(timeout)
 
 	for {
@@ -235,9 +289,14 @@ func waitReadable(fd int, timeout time.Duration) (bool, error) {
 
 		set.Set(fd)
 
+		readSet, writeSet := &set, (*unix.FdSet)(nil)
+		if write {
+			readSet, writeSet = nil, &set
+		}
+
 		tv := unix.NsecToTimeval(max(time.Until(deadline), 0).Nanoseconds())
 
-		n, err := unix.Select(fd+1, &set, nil, nil, &tv)
+		n, err := unix.Select(fd+1, readSet, writeSet, nil, &tv)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
