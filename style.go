@@ -453,16 +453,31 @@ func sgrEffect(params string, pending, all part) part {
 
 		field, params, more = strings.Cut(params, ";")
 
-		code, colon := sgrCode(field)
+		code, sub, colon := sgrCode(field)
 
 		switch {
 		case code == 0:
 			pending = all
+		case code == 4 && colon:
+			// 4:0 ends the underline, 4:1 to 4:5 draw it single, double,
+			// curly, dotted or dashed. Terminals ignore other kinds.
+			switch sub {
+			case "", "0":
+				pending |= all & part(Underline)
+			case "1", "2", "3", "4", "5":
+				pending &^= part(Underline)
+			}
+
 		case code == 38 || code == 48 || code == 58:
 			// 38;5;n and 38;2;r;g;b carry their arguments as parameters of
-			// their own. The colon forms carry them inside the field.
+			// their own. The colon forms carry them inside the field, and
+			// terminals ignore a colon form of another kind.
 			if !colon && more {
 				params, more = skipColorArgs(params)
+			}
+
+			if colon && sub != "2" && sub != "5" {
+				continue
 			}
 
 			switch code {
@@ -500,19 +515,21 @@ func sgrEffect(params string, pending, all part) part {
 
 // sgrCode returns the number of one SGR parameter. An empty parameter is 0,
 // and a parameter with sub-parameters ("4:3") counts by the number in front
-// of the first colon.
-func sgrCode(field string) (code int, colon bool) {
-	head, _, colon := strings.Cut(field, ":")
+// of the first colon. sub is the first sub-parameter, "3" in "4:3" and "2"
+// in "38:2::1:2:3".
+func sgrCode(field string) (code int, sub string, colon bool) {
+	head, tail, colon := strings.Cut(field, ":")
+	sub, _, _ = strings.Cut(tail, ":")
 
 	for i := range len(head) {
 		// No SGR code has four digits. Stopping there keeps a long run
 		// of digits from overflowing.
 		if code = code*10 + int(head[i]-'0'); code > 999 {
-			return -1, colon
+			return -1, sub, colon
 		}
 	}
 
-	return code, colon
+	return code, sub, colon
 }
 
 // skipColorArgs drops the arguments of an extended color, "5;n" or

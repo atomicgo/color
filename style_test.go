@@ -232,6 +232,7 @@ func TestApplyNesting(t *testing.T) {
 	boldRed := NewStyle().WithForeground(Red).WithAttrs(Bold)
 	boldGreen := NewStyle().WithForeground(Green).WithAttrs(Bold)
 	onBlue := NewStyle().WithBackground(Blue)
+	underline := NewStyle().WithAttrs(Underline)
 	full := NewStyle().WithForeground(Red).WithBackground(Blue).WithAttrs(Bold | Underline)
 
 	tests := []struct {
@@ -261,6 +262,19 @@ func TestApplyNesting(t *testing.T) {
 		{"colon form does not eat parameters", red, "a\x1b[38:5:1;5;39mx", "\x1b[31ma\x1b[38:5:1;5;39m\x1b[31mx\x1b[39m"},
 		{"underline style and color", full, "a\x1b[4:3;58;2;1;2;3mb\x1b[24mc", "\x1b[1;4;31;44ma\x1b[4:3;58;2;1;2;3mb\x1b[24m\x1b[4mc\x1b[22;24;39;49m"},
 		{"underline color 58 is not the foreground", red, "a\x1b[58;5;39mb", "\x1b[31ma\x1b[58;5;39mb\x1b[39m"},
+		{"colon underline off", underline, "a\x1b[4:0mb", "\x1b[4ma\x1b[4:0m\x1b[4mb\x1b[24m"},
+		{"colon underline off without a number", underline, "a\x1b[4:mb", "\x1b[4ma\x1b[4:m\x1b[4mb\x1b[24m"},
+		{"colon underline single", underline, "a\x1b[24;4:1mb", "\x1b[4ma\x1b[24;4:1mb\x1b[24m"},
+		{"colon underline double", underline, "a\x1b[24;4:2mb", "\x1b[4ma\x1b[24;4:2mb\x1b[24m"},
+		{"colon underline curly", underline, "a\x1b[24;4:3mb", "\x1b[4ma\x1b[24;4:3mb\x1b[24m"},
+		{"colon underline dotted", underline, "a\x1b[24;4:4mb", "\x1b[4ma\x1b[24;4:4mb\x1b[24m"},
+		{"colon underline dashed", underline, "a\x1b[24;4:5mb", "\x1b[4ma\x1b[24;4:5mb\x1b[24m"},
+		{"colon underline of unknown kind", underline, "a\x1b[24;4:9mb", "\x1b[4ma\x1b[24;4:9m\x1b[4mb\x1b[24m"},
+		{"colon foreground", red, "a\x1b[39;38:5:2mb", "\x1b[31ma\x1b[39;38:5:2mb\x1b[39m"},
+		{"colon foreground of unknown kind", red, "a\x1b[39;38:9:2mb", "\x1b[31ma\x1b[39;38:9:2m\x1b[31mb\x1b[39m"},
+		{"colon background", onBlue, "a\x1b[49;48:2::1:2:3mb", "\x1b[44ma\x1b[49;48:2::1:2:3mb\x1b[49m"},
+		{"colon background without a kind", onBlue, "a\x1b[49;48:mb", "\x1b[44ma\x1b[49;48:m\x1b[44mb\x1b[49m"},
+		{"colon underline color", underline, "a\x1b[24;58:2::1:2:3mb", "\x1b[4ma\x1b[24;58:2::1:2:3m\x1b[4mb\x1b[24m"},
 		{"other escape sequence is content", red, "a\x1b[39m\x1b[2Kb", "\x1b[31ma\x1b[39m\x1b[31m\x1b[2Kb\x1b[39m"},
 		{"hyperlink inside", bold, Hyperlink(l, "x", "https://x"), "\x1b[1m\x1b]8;;https://x\x1b\\x\x1b]8;;\x1b\\\x1b[22m"},
 		{"unfinished sequence", red, "a\x1b[39", "\x1b[31ma\x1b[39\x1b[39m"},
