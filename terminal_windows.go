@@ -30,6 +30,15 @@ func probeFd(fd uintptr, p *probe) {
 		return
 	}
 
+	// A console input buffer is no place to write to. Its mode must stay
+	// as it is: ENABLE_ECHO_INPUT has the value of
+	// ENABLE_VIRTUAL_TERMINAL_PROCESSING, and SetConsoleMode applies the
+	// flag even when it reports an error.
+	var info windows.ConsoleScreenBufferInfo
+	if windows.GetConsoleScreenBufferInfo(handle, &info) != nil {
+		return
+	}
+
 	if mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0 {
 		if windows.SetConsoleMode(handle, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) != nil {
 			p.legacy = true
