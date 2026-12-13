@@ -104,24 +104,35 @@ func parseColorFGBG(v string) (Color, bool) {
 }
 
 // parseOSC11 reads the payload of an OSC 11 answer, the part between
-// "\x1b]11;" and the terminator: "rgb:RRRR/GGGG/BBBB" with 1 to 4 hex
-// digits per channel, the same with "rgba:" and a fourth channel, or
-// "#RRGGBB".
+// "\x1b]11;" and the terminator, in the forms of XParseColor:
+// "rgb:R/G/B" with 1 to 4 hex digits per channel, scaled to the full range;
+// the same with "rgba:" and a fourth channel; or "#RGB" with 1 to 4 hex
+// digits per channel, which are the high bits of the channel.
 func parseOSC11(payload string) (Color, bool) {
 	if h, ok := strings.CutPrefix(payload, "#"); ok {
-		if len(h) != 6 || !isHex(h) {
+		n := len(h) / 3
+		if n == 0 || n > 4 || len(h) != 3*n || !isHex(h) {
 			return None, false
 		}
 
-		v, err := strconv.ParseUint(h, 16, 24)
-		if err != nil {
-			return None, false
+		var rgb [3]uint8
+
+		for i := range rgb {
+			v, err := strconv.ParseUint(h[i*n:(i+1)*n], 16, 16)
+			if err != nil {
+				return None, false
+			}
+
+			// Shift the n digits into the top of 16 bits and keep the top 8.
+			rgb[i] = uint8(min(v<<(16-4*n)>>8, 255))
 		}
 
-		return kindRGB | Color(v), true
+		return RGB(rgb[0], rgb[1], rgb[2]), true
 	}
 
 	scheme, spec, ok := strings.Cut(payload, ":")
+	scheme = lowerASCII(scheme)
+
 	if !ok || scheme != "rgb" && scheme != "rgba" {
 		return None, false
 	}
@@ -133,8 +144,8 @@ func parseOSC11(payload string) (Color, bool) {
 
 	var rgb [3]uint8
 
-	for i := range rgb {
-		ch := channels[i]
+	// The alpha channel of rgba is checked but not used.
+	for i, ch := range channels {
 		if ch == "" || len(ch) > 4 || !isHex(ch) {
 			return None, false
 		}
@@ -144,9 +155,12 @@ func parseOSC11(payload string) (Color, bool) {
 			return None, false
 		}
 
-		// Scale the 4 to 16 bits of the channel to 8, rounding to nearest.
-		top := uint64(1)<<(4*len(ch)) - 1
-		rgb[i] = uint8(min((v*255+top/2)/top, 255))
+		if i < len(rgb) {
+			// Scale the 4 to 16 bits of the channel to 8, rounding to
+			// nearest.
+			top := uint64(1)<<(4*len(ch)) - 1
+			rgb[i] = uint8(min((v*255+top/2)/top, 255))
+		}
 	}
 
 	return RGB(rgb[0], rgb[1], rgb[2]), true
@@ -210,6 +224,13 @@ func newReplyParser(intr, quit, susp int) *replyParser {
 func (p *replyParser) feed(c byte) (done, overflow bool) {
 	p.fed++
 
+	// A terminal acts on a control character in the middle of an escape
+	// or control sequence and then goes on with the sequence. Inside a
+	// string it ignores one, and the string ends the same way.
+	if (p.state == replyEsc || p.state == replyCSI) && c < 0x20 && c != esc && p.signalKey(c) {
+		return false, p.fed >= maxReplyBytes
+	}
+
 	switch p.state {
 	case replyGround:
 		p.ground(c)
@@ -270,17 +291,35 @@ func (p *replyParser) feed(c byte) (done, overflow bool) {
 }
 
 func (p *replyParser) ground(c byte) {
-	switch {
-	case c == esc:
+	if c == esc {
 		p.state = replyEsc
-	case p.key != keyNone:
-	case int(c) == p.intr:
-		p.key = keyInterrupt
-	case int(c) == p.quit:
-		p.key = keyQuit
-	case int(c) == p.susp:
-		p.key = keySuspend
+		return
 	}
+
+	p.signalKey(c)
+}
+
+// signalKey reports whether c is one of the signal keys, and remembers it
+// if it is the first one.
+func (p *replyParser) signalKey(c byte) bool {
+	var key replyKey
+
+	switch int(c) {
+	case p.intr:
+		key = keyInterrupt
+	case p.quit:
+		key = keyQuit
+	case p.susp:
+		key = keySuspend
+	default:
+		return false
+	}
+
+	if p.key == keyNone {
+		p.key = key
+	}
+
+	return true
 }
 
 // finishOSC reads the color from a complete OSC string in p.buf.
