@@ -50,8 +50,8 @@ const (
 	BrightWhite
 )
 
-// ErrSyntax is the error [Parse] and [ParseStyle] wrap when they cannot read
-// their input.
+// ErrSyntax is the error [Parse], [ParseStyle] and [ParseLevel] wrap when
+// they cannot read their input.
 var ErrSyntax = errors.New("invalid syntax")
 
 // Bit layout of a Color. Bits 0-23 hold the RGB value or the palette index,

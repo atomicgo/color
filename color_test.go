@@ -436,3 +436,43 @@ func TestColorAnyValueStored(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLevel(t *testing.T) {
+	tests := []struct {
+		in   string
+		want Level
+	}{
+		{"none", LevelNone},
+		{"mono", LevelMono},
+		{"16", Level16},
+		{"256", Level256},
+		{"truecolor", LevelTrueColor},
+		{"24bit", LevelTrueColor},
+		{" TrueColor\n", LevelTrueColor},
+		{"MONO", LevelMono},
+	}
+
+	for _, tt := range tests {
+		if got, err := ParseLevel(tt.in); got != tt.want || err != nil {
+			t.Errorf("ParseLevel(%q) = %v, %v; want %v, nil", tt.in, got, err, tt.want)
+		}
+	}
+
+	for l := LevelNone; l <= LevelTrueColor; l++ {
+		if got, err := ParseLevel(l.String()); got != l || err != nil {
+			t.Errorf("ParseLevel(%q) = %v, %v; want %v, nil", l.String(), got, err, l)
+		}
+	}
+
+	// The values of a --color flag say whether to color, not how much.
+	for _, in := range []string{"", "never", "always", "auto", "Level(9)", "8", "true color", "1", "K"} {
+		got, err := ParseLevel(in)
+		if !errors.Is(err, ErrSyntax) || got != LevelNone {
+			t.Errorf("ParseLevel(%q) = %v, %v; want none and an error that wraps ErrSyntax", in, got, err)
+		}
+	}
+
+	if _, err := ParseLevel("always"); err == nil || err.Error() != `color: parse level "always": invalid syntax` {
+		t.Errorf("ParseLevel(\"always\") error = %v; want the input in the text", err)
+	}
+}

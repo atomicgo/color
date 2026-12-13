@@ -1,6 +1,10 @@
 package color
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // Level says which escape sequences a writer gets. Levels are ordered: a
 // higher level shows everything a lower one does.
@@ -41,5 +45,39 @@ func (l Level) String() string {
 		return "truecolor"
 	default:
 		return "Level(" + strconv.Itoa(int(l)) + ")"
+	}
+}
+
+// ParseLevel reads a level as [Level.String] writes it: "none", "mono",
+// "16", "256" or "truecolor". It also accepts "24bit" for true color, as
+// COLORTERM spells it. The case of ASCII letters and surrounding spaces are
+// ignored. Errors wrap [ErrSyntax].
+//
+// ParseLevel is for a flag that sets the color depth, such as
+// --color-level=256. A flag that only turns colors on or off, such as
+// --color=never|always|auto, maps onto the package without ParseLevel:
+//
+//	switch flagValue {
+//	case "never":
+//		color.SetLevel(color.LevelNone)
+//	case "always":
+//		color.SetLevel(max(color.Detect(os.Stdout), color.Level16))
+//	case "auto":
+//		color.ResetLevel()
+//	}
+func ParseLevel(s string) (Level, error) {
+	switch lowerASCII(strings.TrimSpace(s)) {
+	case "none":
+		return LevelNone, nil
+	case "mono":
+		return LevelMono, nil
+	case "16":
+		return Level16, nil
+	case "256":
+		return Level256, nil
+	case "truecolor", "24bit":
+		return LevelTrueColor, nil
+	default:
+		return LevelNone, fmt.Errorf("color: parse level %q: %w", s, ErrSyntax)
 	}
 }

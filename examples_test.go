@@ -297,6 +297,26 @@ func ExampleSetLevel() {
 	// "\x1b[38;2;255;136;0malways\x1b[39m"
 }
 
+func ExampleParseLevel() {
+	// A --color-level flag: the value overrides Detect for the process.
+	level, err := color.ParseLevel("256")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	color.SetLevel(level)
+	defer color.ResetLevel()
+
+	fmt.Printf("%q\n", color.Hex(0xFF8800).Sprint("orange"))
+
+	_, err = color.ParseLevel("always")
+	fmt.Println(err)
+	// Output:
+	// "\x1b[38;5;208morange\x1b[39m"
+	// color: parse level "always": invalid syntax
+}
+
 func ExampleNewGradient() {
 	heat := color.NewGradient(color.Hex(0x7EE08A), color.Hex(0xF2B65A), color.Hex(0xFF7A85))
 
