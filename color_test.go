@@ -19,7 +19,8 @@ func TestParse(t *testing.T) {
 		{"8B8CF9", iris, "#8b8cf9"},
 		{"#8B8Cf9", iris, "#8b8cf9"},
 		{"#fff", Hex(0xFFFFFF), "#ffffff"},
-		{"fff", Hex(0xFFFFFF), "#ffffff"},
+		{"#BAD", Hex(0xBBAADD), "#bbaadd"},
+		{"bad0ff", Hex(0xBAD0FF), "#bad0ff"},
 		{"#1a2", Hex(0x11AA22), "#11aa22"},
 		{"111", Index(111), "111"},
 		{"#111", Hex(0x111111), "#111111"},
@@ -78,6 +79,10 @@ func TestParseErrors(t *testing.T) {
 		"#ggg", "purple", "bright blue", "bright", "-1", "+1", "0x10", "1.5",
 		"#fff/1/2/3", "#fff/x", "#fff//x", "/", "/red", "//", "#", "##fff",
 		"rgb(1,2,3)", "réd", "\x00",
+		// Three hex digits need the #, so that a mistyped name is no color.
+		"fff", "bad", "ace", "1e3", "FED", "#fff/bee",
+		// Only ASCII letters are folded: this is "black" with a Kelvin sign.
+		"blac\u212a", "\u212a",
 	}
 
 	for _, in := range tests {

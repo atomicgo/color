@@ -74,7 +74,7 @@ func NewStyle() Style {
 // ParseStyle reads a style as a person writes it in a config file or an
 // environment variable: attribute names, a foreground color, and a
 // background color after the word "on", separated by spaces and in any
-// order. Case is ignored.
+// order. The case of ASCII letters is ignored.
 //
 //	bold
 //	#8b8cf9
@@ -97,7 +97,7 @@ func ParseStyle(s string) (Style, error) {
 		return Style{}, fmt.Errorf("color: parse style %q: %s: %w", s, why, ErrSyntax)
 	}
 
-	tokens := strings.Fields(strings.ToLower(s))
+	tokens := strings.Fields(lowerASCII(s))
 	if len(tokens) == 0 {
 		return fail("empty")
 	}

@@ -111,16 +111,19 @@ func Index(n uint8) Color {
 }
 
 // Parse reads a color as a person writes it in a flag, a config file or an
-// environment variable. Case and surrounding spaces are ignored. It accepts:
+// environment variable. The case of ASCII letters and surrounding spaces
+// are ignored. It accepts:
 //
-//   - a hex value with 6 or 3 digits: "#8b8cf9", "8b8cf9", "#fff"
+//   - a hex value with 6 digits, with or without "#": "#8b8cf9", "8b8cf9"
+//   - a hex value with 3 digits after "#": "#fff"
 //   - the name of a basic color: "red", "brightblue", "bright-blue",
 //     "bright_blue", and "gray" or "grey" for BrightBlack
 //   - a palette index: "0" to "255"
 //   - "none" or "default" for [None]
 //
-// One to three decimal digits are always a palette index, so write "#111"
-// for the hex color.
+// Names come first, and three hex digits need the "#", so a mistyped name
+// such as "bad" is an error and not a color. One to three decimal digits
+// are always a palette index, so write "#111" for the hex color.
 //
 // Fallbacks for terminals with fewer colors follow after slashes, first the
 // one for 256 colors, then the one for 16: "#8b8cf9/105/blue" is
@@ -129,7 +132,7 @@ func Index(n uint8) Color {
 //
 // Errors wrap [ErrSyntax].
 func Parse(s string) (Color, error) {
-	in := strings.ToLower(strings.TrimSpace(s))
+	in := lowerASCII(strings.TrimSpace(s))
 
 	parts := strings.Split(in, "/")
 	if len(parts) > 3 {
@@ -190,8 +193,8 @@ func parseOne(s string) (Color, bool) {
 		}
 	}
 
-	h := strings.TrimPrefix(s, "#")
-	if len(h) == 3 {
+	h, hash := strings.CutPrefix(s, "#")
+	if len(h) == 3 && hash {
 		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
 	}
 
@@ -248,6 +251,21 @@ func (c Color) normalize() Color {
 	}
 
 	return None
+}
+
+// lowerASCII returns s with the ASCII letters in lower case. Unlike
+// strings.ToLower it leaves other letters alone, so that no Unicode letter,
+// such as the Kelvin sign, turns into an ASCII one.
+func lowerASCII(s string) string {
+	b := []byte(s)
+
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+
+	return string(b)
 }
 
 func isDigits(s string) bool {

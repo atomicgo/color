@@ -66,6 +66,8 @@ func TestParseStyleErrors(t *testing.T) {
 		{"on on", `color: parse style "on on": unknown color "on": invalid syntax`},
 		{"bold,red", `color: parse style "bold,red": unknown word "bold,red": invalid syntax`},
 		{"bright blue", `color: parse style "bright blue": unknown word "bright": invalid syntax`},
+		{"bold bad", `color: parse style "bold bad": unknown word "bad": invalid syntax`},
+		{"bol\u212a", "color: parse style \"bol\u212a\": unknown word \"bol\u212a\": invalid syntax"},
 	}
 
 	for _, tt := range tests {
