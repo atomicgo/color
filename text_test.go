@@ -25,6 +25,7 @@ func TestStrip(t *testing.T) {
 		{"DCS does not end at BEL", "\x1bPa\ab\x1b\\text", "text"},
 		{"SOS, PM and APC", "\x1bXa\x1b\\b\x1b^c\x1b\\d\x1b_e\x1b\\f", "bdf"},
 		{"cut off OSC", "a\x1b]8;;http://x", "a"},
+		{"cut off OSC takes the following lines", "a\x1b]0;t\nline2", "a"},
 		{"cut off DCS", "a\x1bPq#0", "a"},
 		{"lone ESC at the end", "a\x1b", "a"},
 		{"ESC ESC", "a\x1b\x1b[31mb", "ab"},
@@ -85,6 +86,15 @@ func TestHyperlink(t *testing.T) {
 		{"empty lines and CRLF", Level16, "a\r\n\nb\n", "u", "\x1b]8;;u\x1b\\a\x1b]8;;\x1b\\\r\n\n\x1b]8;;u\x1b\\b\x1b]8;;\x1b\\\n"},
 		{"url keeps its own escapes", Level16, "t", "https://x/a%20b?q=1&r=%C3%A9#f", "\x1b]8;;https://x/a%20b?q=1&r=%C3%A9#f\x1b\\t\x1b]8;;\x1b\\"},
 		{"styled text", Level16, "\x1b[31mred\x1b[39m", "u", "\x1b]8;;u\x1b\\\x1b[31mred\x1b[39m\x1b]8;;\x1b\\"},
+
+		// An inner link ends with a close, after which the outer link
+		// opens again.
+		{"nested", Level16, "a" + Hyperlink(Level16, "b", "in") + "c", "out", "\x1b]8;;out\x1b\\a\x1b]8;;in\x1b\\b\x1b]8;;\x1b\\\x1b]8;;out\x1b\\c\x1b]8;;\x1b\\"},
+		{"nested at the end", Level16, "a" + Hyperlink(Level16, "b", "in"), "out", "\x1b]8;;out\x1b\\a\x1b]8;;in\x1b\\b\x1b]8;;\x1b\\\x1b]8;;\x1b\\"},
+		{"nested close with BEL and an id", Level16, "\x1b]8;id=1;in\ab\x1b]8;id=1;\ac", "out", "\x1b]8;;out\x1b\\\x1b]8;id=1;in\ab\x1b]8;id=1;\a\x1b]8;;out\x1b\\c\x1b]8;;\x1b\\"},
+		{"two inner links", Level16, Hyperlink(Level16, "a", "1") + Hyperlink(Level16, "b", "2") + "c", "out", "\x1b]8;;out\x1b\\\x1b]8;;1\x1b\\a\x1b]8;;\x1b\\\x1b]8;;out\x1b\\\x1b]8;;2\x1b\\b\x1b]8;;\x1b\\\x1b]8;;out\x1b\\c\x1b]8;;\x1b\\"},
+		{"other OSC is no close", Level16, "a\x1b]0;title\ab", "out", "\x1b]8;;out\x1b\\a\x1b]0;title\ab\x1b]8;;\x1b\\"},
+		{"nested over lines", Level16, "a" + Hyperlink(Level16, "b\nc", "in") + "d", "out", "\x1b]8;;out\x1b\\a\x1b]8;;in\x1b\\b\x1b]8;;\x1b\\\x1b]8;;\x1b\\\n\x1b]8;;out\x1b\\\x1b]8;;in\x1b\\c\x1b]8;;\x1b\\\x1b]8;;out\x1b\\d\x1b]8;;\x1b\\"},
 
 		// A URL must not be able to end the sequence and talk to the
 		// terminal: ESC, BEL and every other control byte are encoded.
