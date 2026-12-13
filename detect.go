@@ -29,7 +29,9 @@ func ResetLevel() {
 
 // Detect returns the level to use for output written to w. Pass the writer
 // itself: standard output can be a terminal while standard error goes to a
-// file.
+// file. Detect is for writers only. Its answer for an input such as
+// os.Stdin means nothing; on Windows a console input never counts as a
+// terminal.
 //
 // The first rule that applies decides. "Terminal" means that w is a
 // terminal and TERM is not "dumb".
@@ -60,7 +62,11 @@ func ResetLevel() {
 // On Windows, Detect turns on virtual terminal processing for the console
 // that w writes to and leaves it on. A console that cannot do that gets
 // [LevelNone], even when colors are forced. Turning it on again is harmless,
-// so other code may do the same for the same console.
+// so other code may do the same for the same console. For a pipe, Detect
+// reads the name of the pipe, which tells the terminal of mintty and Git
+// Bash apart. Windows makes that call wait while another goroutine is
+// blocked in a read or a write on the same pipe handle, until that is
+// done.
 //
 // Detect reads the environment on every call and keeps no state.
 func Detect(w io.Writer) Level {
